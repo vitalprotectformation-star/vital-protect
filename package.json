@@ -1,8 +1,1 @@
-{
-  "type": "module",
-  "dependencies": {
-    "stripe": "^14.0.0",
-    "@supabase/supabase-js": "^2.0.0",
-    "resend": "^4.0.0"
-  }
-}
+{"name":"vital-protect-reseau","private":true,"type":"module","scripts":{"build":"node v2/build.mjs","test":"node --test v2/tests/*.test.mjs v2/server/*.test.mjs"}}

@@ -1,0 +1,294 @@
+import { MODULES, today, eligible, remaining, upcoming, PRICES, visibleStage } from './model.mjs';
+import { esc, dateFr, money, icon, share, toast, modal, closeModal } from './ui.mjs';
+
+const pages = {accueil:'Vue d’ensemble', stages:'Mes stages', inscriptions:'Inscriptions', modules:'Mes habilitations', profil:'Mon profil'};
+const h = value => esc(String(value ?? ''));
+const currentModule = id => MODULES.find(m=>m.id===id);
+const link = (href,label,style='secondary small') => `<a class="btn ${style}" href="#/${href}">${label}</a>`;
+const button = (action,label,id='',style='secondary small') =>
+  `<button type="button" class="btn ${style}" data-task="${action}" data-id="${h(id)}">${label}</button>`;
+const field = (name,label,value,attrs='',wide=false) => `<label class="field${wide?' wide':''}">${label}<input name="${name}" value="${h(value)}" ${attrs}></label>`;
+const info = message => `<p class="d-hint">${message}</p>`;
+const empty = text => `<p class="d-empty">${text}</p>`;
+const errorBox = '<p class="d-error wide" role="alert"></p>';
+const byDate = (a,b) => (a.date+a.time).localeCompare(b.date+b.time);
+const status = (text,tone='') => `<span class="d-badge ${tone}">${h(text)}</span>`;
+const av = (photo,name) => photo ? `<img class="d-avatar" src="${h(photo)}" alt="">` :
+  `<span class="d-avatar">${h(name.split(/\s+/).slice(0,2).map(p=>p.charAt(0)).join(''))}</span>`;
+const stageDate = d => new Date(d+'T12:00:00Z').toLocaleDateString('fr-FR',{month:'short',timeZone:'Europe/Paris'});
+const fileDate = d => d?.split('-').reverse().join('/') || '—';
+const office = 'espace/';
+const sessions = office+'stages';
+const qualifications = office+'modules';
+const lessons = {
+  m1:['Identifier les signes de tension dans une situation du quotidien.','Illustrer la différence entre un échange serein et une limite qui doit être posée.','Par deux, travailler la communication et la distance avec un scénario simple.','Qu’est-ce qui a permis de reconnaître la tension plus tôt ?'],
+  m2:['Identifier les contraintes de déplacement dans un espace partagé.','Faire observer la posture et les possibilités de retrait dans une situation simulée.','Faire varier un seul paramètre du scénario à la fois, puis inverser les rôles.','À quel moment la personne a-t-elle retrouvé une marge de décision ?'],
+  pro:['Partir d’une situation de travail décrite par le groupe, en préservant l’anonymat.','Montrer une reformulation calme et un passage de relais à un collègue.','Faire jouer les rôles d’agent, d’interlocuteur et d’observateur, puis les alterner.','Quelles formulations ont facilité l’apaisement ? Quel relais existe dans l’équipe ?']
+};
+
+export function dashboard(root, {state,trainer:t,run,render,route}) {
+  const page = Object.hasOwn(pages,route[1]) ? route[1] : 'accueil';
+  const date = today();
+  const owned = state.stages.filter(s=>s.trainerId===t.id).sort(byDate);
+  const known = MODULES.filter(m=>t.qualifications[m.id]);
+  const active = known.filter(m=>eligible(t,m.id,date));
+  const pending = state.requests.find(r=>r.type==='renewal' && r.trainerId===t.id && r.status==='pending');
+  const live = s => ['published','full'].includes(s.status);
+  const future = owned.filter(s=>live(s)&&upcoming(s));
+  const drafts = owned.filter(s=>s.status==='draft');
+  const old = owned.filter(s=>s.status==='cancelled'||(live(s)&&!upcoming(s))).reverse();
+  const roster = id=>state.registrations.filter(r=>r.stageId===id);
+  const count = id=>roster(id).filter(r=>r.status==='confirmed').length;
+  const creation = button('stage',icon('plus')+'Créer un stage','','');
+  const lookup = id=>owned.find(s=>s.id===id);
+  const heading = (name,side='') => `<div class="d-head"><h2>${h(name)}</h2>${side}</div>`;
+  const renewal = pending ? status('Demande envoyée','green') : known.length ? button('renew','Demander un recyclage','','dark small') : link('devenir','Découvrir les formations');
+  function block(s) {
+    const m=currentModule(s.module), n=count(s.id);
+    const isDraft=s.status==='draft', isFuture=upcoming(s), publicPage=visibleStage(state,s);
+    const label=isDraft?status('Brouillon'):s.status==='cancelled'?status('Annulé','red'):!isFuture?status('Terminé'):
+      !publicPage?status('Masqué · habilitation à vérifier','red'):
+      s.status==='full'||remaining(state,s)<=0?status('Complet'):status('Publié','green');
+    return `<article class="d-stage">
+      <div class="d-stamp"><b>${h(s.date.slice(-2))}</b>${stageDate(s.date)}<small>${s.date.slice(0,4)}</small></div>
+      <div class="d-stage-info"><div class="row"><h3>${h(s.city)} · ${h(m?.short)}</h3>${label}</div>
+      <p>${h(s.time.replace(':',' h '))} · ${m.duration} h · ${money(s.price)} par personne</p>
+      <p>${isDraft?h(s.address):`${n} / ${s.capacity} inscrits`}</p></div>
+      <div class="row d-tools">
+      ${live(s)||roster(s.id).length?link(office+'inscriptions/'+s.id,icon('users')+'Inscrits'):''}
+      ${isDraft || (live(s)&&isFuture) ? button('stage',icon('edit')+(isDraft?'Reprendre':'Modifier'),s.id):''}
+      ${live(s)&&isFuture&&publicPage?button('share',icon('share')+'Partager',s.id):''}
+      ${publicPage?link('stage/'+s.id,'Fiche '+icon('arrow')):''}
+      </div></article>`;
+  }
+  function home() {
+    const firstExpiry=active.map(m=>t.qualifications[m.id]).sort()[0];
+    const stats=[[future.length,'Stages à venir',sessions],[future.reduce((n,s)=>n+count(s.id),0),'Inscriptions à venir',office+'inscriptions'],[active.length,'Habilitations valides',qualifications]];
+    return `<div class="d-stats">${stats.map(([n,label,url])=>`<a href="#/${url}"><strong>${n}</strong><span>${label}</span>${icon('arrow')}</a>`).join('')}</div>
+    <div class="d-columns"><div class="card">${heading('Prochains stages',link(sessions,'Tout voir'))}
+    ${future.slice(0,3).map(block).join('') || empty('Aucun stage publié à venir. Créez une date pour la proposer au réseau.')}
+    ${drafts.length?link(sessions+'/brouillons',`${drafts.length} brouillon${drafts.length>1?'s':''} à reprendre`):''}</div>
+    <aside class="card d-stack"><div class="eyebrow">Mon réseau</div><h2>Mon habilitation</h2>
+      <p>${firstExpiry?'Prochaine échéance le '+dateFr(firstExpiry)+'.':'Aucune habilitation active pour le moment.'}</p>
+      ${link(qualifications,'Modules et recyclage '+icon('arrow'))}
+      <hr><h3>Ma fiche publique</h3><p>${t.visible&&active.length?'Les visiteurs peuvent vous retrouver dans l’annuaire.':'Votre fiche n’apparaît pas dans l’annuaire.'}</p>
+      ${t.visible&&active.length?link('formateur/'+t.id,'Voir ma fiche'):link(office+'profil','Modifier mon profil')}
+    </aside></div>`;
+  }
+  function stageList(){
+    const filters = [['avenir','À venir',future],['brouillons','Brouillons',drafts],['archives','Passés et annulés',old]];
+    const selected=filters.find(([key])=>key===route[2])||filters[0];
+    return `<div class="card">${heading('Mes stages')}
+      <nav class="d-tabs" aria-label="État des stages">${filters.map(([id,label,arr])=>`<a href="#/${sessions}/${id}" ${id===selected[0]?'aria-current="page"':''}>${label} (${arr.length})</a>`).join('')}</nav>
+      ${selected[2].map(block).join('')||empty('Aucun stage dans cette catégorie.')}</div>
+      ${info('Les participants s’inscrivent sur Vital Protect et vous règlent directement. Vous fixez votre tarif et vos modalités. Aucune commission n’est prélevée.')}`;
+  }
+  function attendees(){
+    const choices=[...future,...old,...drafts.filter(s=>roster(s.id).length)];
+    const s=choices.find(a=>a.id===route[2])||choices[0];
+    if(!s)return `<div class="card">${heading('Inscriptions')}${empty('Publiez un stage pour recevoir vos premières inscriptions.')}${link(sessions+'/brouillons','Mes brouillons')}</div>`;
+    const list=roster(s.id).sort((a,b)=>a.status.localeCompare(b.status)||a.name.localeCompare(b.name,'fr'));
+    return `<div class="card d-attendees">${heading('Inscriptions',visibleStage(state,s)?link('stage/'+s.id,'Voir la fiche '+icon('arrow')):'')}
+      <label class="field">Choisir un stage<select id="d-session">${choices.map(a=>`<option value="${h(a.id)}" ${a.id===s.id?'selected':''}>${h([fileDate(a.date),a.time,a.city,currentModule(a.module).short,a.status==='cancelled'?'Annulé':''].filter(Boolean).join(' · '))}</option>`).join('')}</select></label>
+      <p class="d-summary">${s.status==='cancelled'?'Stage annulé. Prévenez les participants directement.':`<b>${count(s.id)} / ${s.capacity}</b> inscrits · Règlement direct auprès de vous.`}</p>
+      ${list.map(r=>`<div class="d-person"><div><h3>${h(r.name)}</h3>
+      <div class="row"><a href="mailto:${h(encodeURIComponent(r.email).replace('%40','@'))}">${h(r.email)}</a>
+      ${r.phone?`<a href="tel:${h(r.phone.replace(/[^\d+]/g,''))}">${h(r.phone)}</a>`:''}</div></div>
+      ${r.status==='cancelled'?status('Désistement'):s.status==='cancelled'?status('Stage annulé','red'):!upcoming(s)?status('Inscription enregistrée'):button('remove','Désistement',r.id)}</div>`).join('') || empty('Aucune inscription pour cette date.')}
+      </div>`;
+  }
+  function resources(){
+    const m=active.find(item=>item.id===route[2]);
+    if(m) return `<div class="row d-line">${link(qualifications,icon('back')+'Habilitations')}${button('print','Imprimer la fiche','','dark small')}</div>
+      <article class="card d-print"><div class="eyebrow">Vital Protect &nbsp; / &nbsp; Fiche pédagogique</div>
+      <h2>${h(m.name)}</h2><p>${h(m.audience)} · ${m.duration} h · ${h(t.name)}</p><p>${h(m.description)}</p>
+      <h3>Objectifs du module</h3><ul>${m.objectives.map(o=>`<li>${h(o)}</li>`).join('')}</ul>
+      <h3>Déroulé pédagogique</h3>
+      ${['Comprendre','Voir','Pratiquer','Débriefer'].map((v,i)=>`<section><b>0${i+1} &nbsp; ${v}</b><p>${h(lessons[m.id][i])}</p></section>`).join('')}
+      <p class="muted">Trame proposée pour préparer l’animation. Utilisez le référentiel validé du module pour le contenu détaillé.</p></article>`;
+    return `<div class="d-columns"><div class="card">${heading('Mes habilitations')}
+      ${MODULES.map(mod=>{const exp=t.qualifications[mod.id], ok=eligible(t,mod.id,date);return `<article class="d-cert">
+      ${ok?status('Valide jusqu’au '+fileDate(exp),'green'):exp?status('Expirée le '+fileDate(exp),'red'):status('Non obtenue')}
+      <h3>${h(mod.name)}</h3><p>${h(mod.audience)} · Stage de ${mod.duration} h</p>
+      ${ok?link(qualifications+'/'+mod.id,'Fiche pédagogique '+icon('arrow')):!exp?link('devenir','Me former'):''}</article>`}).join('')}</div>
+      <aside class="card d-stack"><div class="eyebrow">Recyclage obligatoire</div><h2>${money(PRICES.renewal)} tous les 2 ans</h2>
+      <p>Un seul recyclage pour l’ensemble de vos modules habilités. Votre habilitation doit couvrir la date du stage publié.</p>
+      <p>La validation par Vital Protect renouvelle vos droits pour deux ans. L’affiliation et la publication des stages sont gratuites.</p>
+      ${renewal}${pending?'<p>Votre demande est en attente de traitement. Vos dates de validité restent inchangées.</p>':''}</aside></div>`;
+  }
+  function profile(){
+    return `<form class="card d-profile d-stack" id="d-profile">${heading('Mon profil',t.visible&&active.length?link('formateur/'+t.id,'Voir ma fiche'): '')}
+      <div class="row"><div id="d-photo">${av(t.photo,t.name)}</div>
+      <label class="field">Photo du profil<input type="file" accept="image/jpeg,image/png,image/webp" id="d-file"></label>${button('clear','Retirer la photo')}</div>
+      <div class="form-grid">${field('name','Nom public',t.name,'required maxlength="80"')}${field('email','E-mail professionnel',t.email,'type="email" required maxlength="160"')}
+      ${field('phone','Téléphone professionnel',t.phone,'type="tel" maxlength="24"')}${field('city','Ville',t.city,'required maxlength="70"')}
+      ${field('zip','Code postal',t.zip,'required pattern="[0-9]{5}" inputmode="numeric"')}
+      <label class="field wide">Présentation<textarea name="bio" rows="4" maxlength="650">${h(t.bio)}</textarea></label>
+      </div><details id="d-coords"><summary>Position sur la carte de France</summary>
+      <p>Indiquez les coordonnées du centre de votre ville. Laissez les deux champs vides pour retirer la position manuelle.</p>
+      <div class="form-grid">${field('lat','Latitude',t.lat,'type="number" step="any" min="-90" max="90" placeholder="44.56"')}${field('lng','Longitude',t.lng,'type="number" step="any" min="-180" max="180" placeholder="4.75"')}</div></details>
+      <label class="d-check"><input name="visible" type="checkbox" ${t.visible?'checked':''}> Apparaître dans l’annuaire public</label>
+      <p>Utilisez vos coordonnées professionnelles. Elles peuvent apparaître sur vos stages publiés même si votre profil est masqué.</p>
+      ${errorBox}<button class="btn" type="submit">Enregistrer mon profil</button></form>`;
+  }
+  const content={accueil:home,stages:stageList,inscriptions:attendees,modules:resources,profil:profile};
+  root.innerHTML=`<section class="wrap d-area"><div class="d-id">${av(t.photo,t.name)}<div><div class="eyebrow">Espace formateur</div><h1>${h(t.name)}</h1></div>${creation}</div>
+    <nav class="d-tabs d-main" aria-label="Espace formateur">${Object.entries(pages).map(([id,title])=>`<a href="#/espace${id==='accueil'?'':'/'+id}" ${page===id?'aria-current="page"':''}>${title}</a>`).join('')}</nav>
+    ${content[page]()}</section>`;
+  const area=root.querySelector('.d-area');
+  const choose=area.querySelector('#d-session');
+  if(choose) choose.onchange=()=>{location.hash='#/espace/inscriptions/'+choose.value;};
+  area.addEventListener('click',e=>{
+    const ctrl=e.target.closest('button[data-task]'); if(!ctrl)return;
+    const {task,id}=ctrl.dataset;
+    if(task==='stage') editStage(lookup(id));
+    if(task==='share') share('#/stage/'+id,'Stage Vital Protect · '+lookup(id).city);
+    if(task==='print') window.print();
+    if(task==='remove'){
+      const reg=state.registrations.find(r=>r.id===id);
+      confirmAction('Enregistrer un désistement',`Retirer ${h(reg.name)} des inscriptions confirmées ? Prévenez la personne directement. Cette action ne déclenche aucun remboursement.`,{type:'cancelRegistration',id},'Désistement enregistré');
+    }
+    if(task==='renew') renew();
+  });
+  async function save(form,action,msg,path){
+    if(form.dataset.saving)return;
+    form.dataset.saving='1';
+    const err=form.querySelector('.d-error'); err.textContent='';
+    const controls=form.querySelectorAll('button:not(:disabled)');controls.forEach(b=>b.disabled=true);
+    try{
+      await run(action);
+      if(form.isConnected===false)return;
+      if(form.closest('dialog'))closeModal();
+      if(path&&location.hash!=='#/'+path)location.hash='#/'+path;
+      else await render();
+      toast(msg);
+    }catch(error){err.textContent=error.message;err.scrollIntoView({block:'nearest'});}
+    finally{delete form.dataset.saving;controls.forEach(b=>b.disabled=false);}
+  }
+  function confirmAction(title,text,action,msg,path){
+    const box=modal(title,`<form class="d-dialog"><p>${text}</p>${errorBox}
+      <div class="row"><button type="button" class="btn secondary">Retour</button><button type="submit" class="btn dark">Confirmer</button></div></form>`);
+    const form=box.querySelector('.d-dialog');
+    form.querySelector('button').onclick=()=>closeModal();
+    form.onsubmit=e=>{e.preventDefault();save(form,action,msg,path);};
+  }
+  function renew(){
+    if(pending||!known.length)return;
+    const box=modal('Demander un recyclage',`<form class="d-dialog">
+      <p>Forfait de ${money(PRICES.renewal)} pour deux ans après validation. Aucun paiement à cette étape.</p>
+      <p><b>${known.map(m=>h(m.short)).join(' · ')}</b></p>
+      <p>Contact pour organiser la session &nbsp; ${h(t.email)}</p>
+      <label class="field">Vos disponibilités et précisions<textarea name="message" rows="3" maxlength="500"></textarea></label>
+      ${errorBox}<button type="submit" class="btn">Envoyer la demande</button></form>`);
+    const form=box.querySelector('.d-dialog');
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const {name,email,phone,city}=t;
+      save(form,{type:'request',request:{name,email,phone,city,type:'renewal',trainerId:t.id,modules:known.map(m=>m.id),message:form.elements.message.value.trim()||'Demande de recyclage du réseau.'}},'Demande de recyclage enregistrée');
+    };
+  }
+  function editStage(s){
+    const pinned=s&&count(s.id)>0, fixed=pinned?' readonly':'';
+    const initial=s?.module||active[0]?.id||known[0]?.id||MODULES[0].id;
+    const addresses=[...new Set(owned.filter(a=>a.city===t.city&&a.zip===t.zip).map(a=>a.address))];
+    const box=modal(s?'Modifier le stage':'Créer un stage',`<form class="d-dialog">
+      ${pinned?info('Des participants sont inscrits. Seuls la capacité, les informations pratiques et le statut peuvent changer.'):''}
+      <label class="field">Programme Vital Protect<select name="module" ${pinned?'disabled':''}>${MODULES.map(m=>`<option value="${m.id}" ${initial===m.id?'selected':''}>${h(m.short)} · ${h(m.audience)}</option>`).join('')}</select></label>
+      <div id="d-program"></div><div class="form-grid">
+      ${field('date','Date',s?.date,'type="date" required'+fixed)}
+      ${field('time','Début',s?.time||'14:00','type="time" required'+fixed)}
+      ${field('city','Ville',s?.city??t.city,'required maxlength="90"'+fixed)}
+      ${field('zip','Code postal',s?.zip??t.zip,'required pattern="[0-9]{5}" inputmode="numeric"'+fixed)}
+      ${field('address','Lieu et adresse',s?.address,'list="d-places" required maxlength="200" placeholder="Nom de la salle, rue et numéro"'+fixed,true)}
+      <datalist id="d-places">${addresses.map(a=>`<option value="${h(a)}"></option>`).join('')}</datalist>
+      ${field('price','Tarif par personne (€)',s?.price??30,'type="number" step="0.01" min="0" max="100000" required'+fixed)}
+      ${field('capacity','Places au total',s?.capacity??12,`type="number" step="1" min="${pinned?count(s.id):1}" max="1000" required`)}
+      <label class="field wide">Informations pratiques<textarea name="notes" rows="2" maxlength="1200" placeholder="Tenue, accès, règlement auprès de vous…">${h(s?.notes)}</textarea></label>
+      </div>
+      <label class="d-check"><input type="checkbox" name="full" ${s?.status==='full'?'checked':''}> Afficher complet et fermer les inscriptions</label>
+      <p class="muted">Vous encaissez directement le règlement. Aucune commission ni limitation du nombre de stages.</p>
+      <p class="d-notice" id="d-valid" aria-live="polite"></p>${errorBox}
+      <div class="d-actions row"><button type="submit" class="btn" value="publish">${s&&live(s)?'Enregistrer les modifications':'Publier le stage'}</button>
+      ${!pinned?'<button type="submit" class="btn secondary" value="draft">Enregistrer en brouillon</button>':''}
+      ${s&&live(s)?'<button type="button" class="d-danger">Annuler le stage</button>':''}</div></form>`);
+    const form=box.querySelector('.d-dialog'), f=form.elements;
+    function preview(){
+      const m=currentModule(f.module.value), exp=t.qualifications[m.id];
+      const day=f.date.value||date;
+      form.querySelector('#d-program').innerHTML=info(`<b>${h(m.name)} · ${m.duration} h</b><br>${h(m.description)}`);
+      const pass=eligible(t,m.id,day)&&(!f.date.value||!f.time.value||upcoming({date:day,time:f.time.value}));
+      const hint=form.querySelector('#d-valid');
+      hint.classList.toggle('d-warning',!pass);
+      hint.textContent=!exp?'Habilitation à obtenir pour publier ce module.':
+        exp<day?'Cette date dépasse votre habilitation. Demandez un recyclage dans « Mes habilitations ».':
+        !pass?'Choisissez une date et une heure à venir.':'Habilitation valide jusqu’au '+fileDate(exp)+'.';
+      if(!pass&&!pinned)hint.textContent+=' Un brouillon reste possible.';
+      form.querySelector('[value="publish"]').disabled=!pass;
+    }
+    preview();
+    for(const input of [f.date,f.time,f.module])input.addEventListener('input',preview);
+    const cancel=form.querySelector('.d-danger');
+    if(cancel)cancel.onclick=()=>{
+      closeModal();
+      confirmAction('Annuler le stage',`Vous allez annuler la date du ${dateFr(s.date)} à ${h(s.city)}. Les réservations seront fermées et la fiche indiquera l’annulation. Prévenez les participants directement.`,{type:'stage',stage:{id:s.id,status:'cancelled'}},'Stage annulé',sessions+'/archives');
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const status=e.submitter?.value==='draft'?'draft':f.full.checked?'full':'published';
+      const stage={
+        ...(s?{id:s.id}:{}),module:f.module.value,date:f.date.value,time:f.time.value,city:f.city.value.trim(),
+        zip:f.zip.value.trim(),address:f.address.value.trim(),price:Number(f.price.value),
+        capacity:Number(f.capacity.value),notes:f.notes.value.trim(),status
+      };
+      save(form,{type:'stage',stage},status==='draft'?'Brouillon enregistré':s&&live(s)?'Stage mis à jour':'Stage publié',status==='draft'?sessions+'/brouillons':sessions);
+    };
+  }
+  if(page==='profil'){
+    const form=area.querySelector('#d-profile'),f=form.elements;
+    const photo=area.querySelector('#d-photo'),file=area.querySelector('#d-file'),err=area.querySelector('.d-error');
+    let image=t.photo||'', pass=0;
+    const clear=form.querySelector('[data-task="clear"]'),submit=form.querySelector('[type="submit"]');
+    clear.onclick=()=>{
+      pass++;image='';file.value='';photo.innerHTML=av('',f.name.value);submit.disabled=false;err.textContent='';
+    };
+    file.onchange=async()=>{
+      const selected=file.files[0];if(!selected)return;
+      const task=++pass;
+      submit.disabled=true;
+      err.textContent='';
+      try{
+        if(!['image/jpeg','image/webp','image/png'].includes(selected.type)||selected.size>10000000)throw new Error('Choisissez une photo JPG, PNG ou WebP de moins de 10 Mo.');
+        const img=await createImageBitmap(selected);
+        if(task!==pass){img.close();return;}
+        const surface=document.createElement('canvas'),side=Math.min(img.width,img.height);
+        surface.width=surface.height=Math.min(384,side);
+        const ctx=surface.getContext('2d');
+        ctx.fillStyle='white';ctx.fillRect(0,0,surface.width,surface.height);
+        ctx.drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,surface.width,surface.height);
+        img.close();
+        let result;
+        for (const q of [.86,.72,.56,.42]){const data=surface.toDataURL('image/jpeg',q);if(data.length<=120000){result=data;break;}}
+        if(!result)throw new Error('Photo trop lourde après compression.');
+        image=result;photo.innerHTML=av(image,'');
+      }catch(error){if(task===pass){err.textContent=error instanceof DOMException?'Impossible de lire la photo sélectionnée.':error.message;file.value='';}}
+      finally{if(task===pass)submit.disabled=false;}
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(submit.disabled)return;
+      const data=Object.fromEntries(new FormData(form));
+      if(Boolean(data.lat)!==Boolean(data.lng)){
+        area.querySelector('#d-coords').open=true;err.textContent='Renseignez les deux coordonnées ou laissez les deux champs vides.';return;
+      }
+      const cityChanged=data.city.trim()!==t.city||data.zip.trim()!==t.zip;
+      const stale=cityChanged&&data.lat&&data.lng&&Number(data.lat)===t.lat&&Number(data.lng)===t.lng;
+      if(stale){
+        area.querySelector('#d-coords').open=true;
+        f.lat.value=f.lng.value='';
+        err.textContent='La ville a changé. Indiquez sa nouvelle position ou validez de nouveau pour laisser les coordonnées vides.';return;
+      }
+      const profile={...data,photo:image,visible:f.visible.checked,lat:data.lat?Number(data.lat):null,lng:data.lng?Number(data.lng):null};
+      save(form,{type:'profile',profile},'Profil mis à jour');
+    };
+  }
+}
