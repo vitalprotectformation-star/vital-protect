@@ -25,10 +25,17 @@ Dans **Administration → Sessions**, créer une formation initiale ou une journ
 3. En cas de changement, prévenir les personnes concernées directement. Pour déplacer une inscription, enregistrer le désistement puis confirmer une autre date. Fermer les inscriptions laisse les places déjà attribuées intactes. L’annulation conserve la liste et permet de proposer un autre créneau.
 4. À partir du début de la session, ouvrir la liste pour l’émargement. Exporter le CSV si nécessaire. Après la fin du recyclage, vérifier la présence puis valider le dossier pour deux ans. Les habilitations initiales restent à valider module par module. Aucun paiement, message ou droit d’enseignement automatique ne découle d’une inscription.
 
+## Paiement des formations
+
+Seul le titulaire d’une inscription confirmée à une formation ou à un recyclage peut lancer un essai depuis **Mon espace → Mes habilitations**. Les tarifs proposés sont de 490 €, 590 € ou 690 € selon les modules et de 249 € pour le recyclage. Le montant retenu est celui de la réservation. Les stages des indépendants restent réglés directement auprès du formateur.
+
+La démonstration locale simule le règlement sans carte. Sur la prévisualisation privée, le paiement est désactivé tant que l’environnement de test Vital Protect n’est pas raccordé. L’administration voit le suivi des essais dans la liste des inscrits et dans son export. Un essai en cours ou validé bloque le désistement en ligne. Aucun essai ne valide une présence ni une habilitation.
+
 ## Démonstration locale
 
 Avec Node 22 ou 24, exécuter les commandes suivantes sans variables de déploiement.
 
+    npm ci --ignore-scripts
     npm test
     npm run build
     python3 -m http.server 8200 --directory dist

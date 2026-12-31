@@ -2,7 +2,7 @@
   "$schema":"https://openapi.vercel.sh/vercel.json",
   "framework":null,
   "buildCommand":"node v2/build.mjs",
-  "installCommand":"node --version",
+  "installCommand":"npm ci --ignore-scripts --no-audit --no-fund",
   "outputDirectory":"dist",
   "headers":[{"source":"/(.*)","headers":[
     {"key":"X-Robots-Tag","value":"noindex, nofollow, noarchive"},

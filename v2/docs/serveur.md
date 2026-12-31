@@ -55,6 +55,18 @@ Le navigateur appelle `/api/reseau` sur la même origine HTTPS. Les POST exigent
 
 Les échéances suivent le calendrier de Paris. Les alertes sont affichées dans l’espace formateur. Aucune relance n’est envoyée par courriel. Une habilitation doit couvrir la date du stage. Les modules expirés ne permettent plus de nouvelles publications.
 
+## Paiements Stripe en environnement de test
+
+L’intégration est désactivée par défaut. Elle est réservée à la prévisualisation privée. Elle ignore les variables Stripe historiques et refuse les clés réelles. Elle ne contient aucune instruction de transfert ou de prélèvement de commission. La simulation locale fonctionne sans Stripe.
+
+1. Vérifier le propriétaire du compte Vital Protect et sélectionner son environnement de test dédié. Dans les variables serveur de la prévisualisation de branche, définir `VP_V2_STRIPE_TEST_ACCOUNT` avec l’identifiant du compte de test et `VP_V2_STRIPE_TEST_KEY` avec une clé restreinte de test. Autoriser la lecture du compte courant et la création et lecture des sessions Checkout.
+2. Préparer sur l’adresse stable de cette branche la réception de notifications signées par POST sur `/api/stripe-test`. Conserver la protection du pilote. Vérifier que le canal de livraison autorisé atteint cette fonction et conserve le corps brut. Si la protection Vercel intercepte les appels Stripe, laisser le paiement désactivé jusqu’à la mise en place d’un canal adapté.
+3. Sélectionner les événements de ce compte de test `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded` et `checkout.session.async_payment_failed`. Placer le secret de cette destination dans `VP_V2_STRIPE_TEST_WEBHOOK`. Définir `VP_V2_STRIPE_READY=test` uniquement après ces vérifications, reconstruire le pilote et contrôler la livraison signée et le parcours de bout en bout avec des données de test. En cas d’échec, désactiver le pilote de paiement, reconstruire et révoquer la clé de test concernée.
+
+Le serveur vérifie le compte avant de créer une session et récupère le montant depuis l’inscription confirmée. Un retour navigateur ne prouve aucun règlement. Le serveur relit la session Stripe, vérifie le mode, la référence, la tentative, la devise et le montant. Les confirmations répétées ne doivent rien changer. Un montant incohérent impose un contrôle manuel. Si une création est interrompue, reprendre le même paiement. Après 23 heures sans identifiant de session, contrôler la tentative dans Stripe avant toute intervention manuelle.
+
+Les statuts et dates de mise à jour sont visibles par le titulaire et l’administration. Une session de paiement ouverte, en traitement, à contrôler ou réglée empêche le retrait de l’inscrit et l’annulation de la formation. Une expiration ou un échec confirmé permet un nouvel essai. Aucun remboursement automatique n’est prévu.
+
 ## Contrôles et limites
 
 Lancer `npm test`. Vérifier ensuite le build privé et la réponse visiteur de l’API, les droits avec un compte habilité et l’absence de données privées côté visiteur. Utiliser uniquement des identités fictives dans les simulations.

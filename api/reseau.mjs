@@ -1,4 +1,5 @@
 // Fonction Node Vercel. Hors du répertoire statique v2/public.
+import { testConfig, paymentAction } from '../v2/server/stripe.mjs';
 import { activate, provision } from '../v2/server/invitations.mjs';
 import { act, snapshot } from '../v2/public/model.mjs';
 import { configuration, HttpError, supabase } from '../v2/server/supabase.mjs';
@@ -51,7 +52,7 @@ async function actionFrom(req) {
   throw new HttpError(400, 'Requête incorrecte.');
 }
 
-async function processRequest(req, res, db) {
+async function processRequest(req, res, db, stripe) {
   const action = req.method === 'POST' ? await actionFrom(req) : null;
   let token = session(req);
   if (action?.type === 'activate') {
@@ -82,6 +83,10 @@ async function processRequest(req, res, db) {
   const write = action && !login && action.type !== 'logout';
   if (write && !userId && !['register', 'request'].includes(action.type)) {
     throw new HttpError(401, 'Veuillez vous connecter.');
+  }
+  if (['checkout', 'syncPayment'].includes(action?.type)) {
+    if (!stripe) throw new HttpError(503, 'Le paiement de test est désactivé sur ce pilote.');
+    return paymentAction(db, userId, action, stripe);
   }
   let original;
   for (let i = 0; i < MAX_ATTEMPTS; i++) {
@@ -135,7 +140,9 @@ export default async function handler(req, res) {
     const config = configuration(process.env, req.headers.host);
     checkRequest(req, config);
     trusted = true;
-    const data = await processRequest(req, res, supabase(config));
+    const stripe = testConfig(config, process.env);
+    const data = await processRequest(req, res, supabase(config), stripe);
+    if (data.actor && data.actor.role !== 'guest') data.state.paymentMode = stripe ? 'test' : 'unavailable';
     res.statusCode = 200;
     res.end(JSON.stringify(data));
   } catch (error) {

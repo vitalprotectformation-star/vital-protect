@@ -201,7 +201,11 @@ function qualify(id,initial){
 }
 function login(){
  root.innerHTML=`<div class="wrap section"><div class="card login"><h2>Accès au réseau</h2><p>Utilisez votre compte Vital Protect. Si vous avez reçu une invitation, ouvrez d’abord le lien et confirmez votre adresse si nécessaire.</p><form class="stack"><label class="field">Adresse e-mail<input name="email" type="email" required autocomplete="username"></label><label class="field">Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><p role="alert" class="err"></p><button class="btn">Se connecter</button></form></div></div>`
- submit(root,async data=>{await run({type:'login',...data});location.hash=actor.role==='admin'?'/admin':'/espace';await render()})
+ submit(root,async data=>{
+  await run({type:'login',...data})
+  if(actor.role==='admin'||!location.hash.startsWith('#/espace/retour/'))location.hash=actor.role==='admin'?'/admin':'/espace'
+  await render()
+ })
 }
 function missing(){return `<div class="wrap section">${pageTitle('Vital Protect','Fiche indisponible','Cette fiche est introuvable ou n’est plus ouverte au public.')}${btn('stages','Voir les stages')}</div>`}
 document.addEventListener('click',async e=>{
@@ -246,6 +250,16 @@ async function render(){
   document.title=(nav.find(x=>x[0]===page)?.[1]||headings[page]||'Réseau')+' · Vital Protect'
   if(!demo&&['admin','espace'].includes(page)&&actor.role==='guest')return login()
   if(!demo&&['admin','espace'].includes(page)&&((actor.role==='admin')!==(page==='admin'))){location.hash=actor.role==='admin'?'/admin':'/espace';return}
+  if(!demo&&page==='espace'&&id==='retour'&&actor.role==='trainer'){
+   const mine=state.sessions?.find(s=>s.id===route[2]&&s.myBooking?.id===route[3])?.myBooking
+   if(mine&&state.paymentMode==='test'&&['open','processing'].includes(mine.payment?.status)){
+    try{await run({type:'syncPayment',sessionId:route[2],bookingId:mine.id})}
+    catch(err){if(n!==seq||err.sessionExpired)return;toast(err.message)}
+    if(n!==seq)return
+   }
+   history.replaceState(null,'','#/espace/modules')
+   route.splice(1,route.length-1,'modules')
+  }
   if(page==='activation'){
    document.title='Activer mon espace · Vital Protect'
    if(demo||actor.role!=='guest'){

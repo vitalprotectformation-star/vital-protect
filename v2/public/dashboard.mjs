@@ -1,4 +1,4 @@
-import { MODULES, today, eligible, remaining, upcoming, PRICES, visibleStage,
+import { MODULES, today, eligible, remaining, upcoming, PRICES, visibleStage, paymentAllowsCancellation, paymentLabel, canSyncPayment,
   sessionRemaining, sessionCompatible, sessionPrice, sessionStarted, sessionEnded } from './model.mjs';
 import { esc, dateFr, money, icon, share, toast, modal, closeModal } from './ui.mjs';
 
@@ -29,7 +29,18 @@ const courseTime = s=>s.date===s.endDate
   : `Du ${dateFr(s.date)} à ${s.time} au ${dateFr(s.endDate)} à ${s.endTime}`;
 const coursePlace = s=>[s.address, s.zip+' '+s.city].join(' · ');
 const courseConfirmed = s=>s.status!=='cancelled'&&s.myBooking?.status==='confirmed';
-const canWithdraw = s=>courseConfirmed(s)&&!sessionStarted(s);
+const canWithdraw = s=>courseConfirmed(s)&&!sessionStarted(s)&&paymentAllowsCancellation(s.myBooking);
+const payable = s=>courseConfirmed(s)&&['published','closed'].includes(s.status)&&
+  ['training','renewal'].includes(s.type)&&Number.isFinite(s.myBooking.price)&&s.myBooking.price>0;
+const validAmount = b=>b.price>=0.5&&b.price<=100000;
+const resumePayment = b=>['creating','open'].includes(b.payment?.status);
+const canCheckout = (s,mode)=>payable(s)&&validAmount(s.myBooking)&&!sessionStarted(s)&&['demo','test'].includes(mode)&&
+  (paymentAllowsCancellation(s.myBooking)||resumePayment(s.myBooking));
+function checkoutDestination(url){
+  if(typeof url!=='string'||!url.startsWith('https://checkout.stripe.com/')||
+    new URL(url).origin!=='https://checkout.stripe.com')throw Error('Adresse de paiement invalide. Contactez Vital Protect.');
+  return url;
+}
 const courseAvailable = s=>s.status==='published'&&!sessionStarted(s)&&sessionRemaining(s)>0;
 const seats = s=>sessionRemaining(s)===1?'1 place disponible':sessionRemaining(s)+' places disponibles';
 
@@ -75,6 +86,7 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
     .filter(d=>d.days<=60).sort((a,b)=>a.days-b.days);
   const pending = state.requests.find(r=>r.type==='renewal' && r.trainerId===t.id && r.status==='pending');
   const courses = (state.sessions||[]).slice().sort(byDate);
+  const mode=state.paymentMode;
   const moduleIds = known.map(m=>m.id);
   const options = courses.filter(s=>courseAvailable(s)&&sessionCompatible(s,'renewal',moduleIds));
   const related = courses.filter(s=>pending&&s.type==='renewal'&&s.myBooking?.requestId===pending.id);
@@ -96,6 +108,20 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
     ? status(sessionEnded(reserved)?'Session terminée':sessionStarted(reserved)?'Session en cours':'Inscription confirmée','green')
     : status('Demande envoyée','blue') : known.length ? button('renew','Demander un recyclage','','dark small') : link('devenir','Découvrir les formations');
   const pendingText = 'Vos échéances restent inchangées jusqu’à validation du recyclage par Vital Protect.';
+  function paymentInfo(s){
+    const b=s.myBooking;
+    if(!payable(s)||(!b.payment&&(!mode||sessionStarted(s))))return '';
+    const locked=!paymentAllowsCancellation(b)&&!sessionStarted(s);
+    const tone=b.payment?.status==='paid'?'green':['review','failed'].includes(b.payment?.status)?'red':'blue';
+    const action=resumePayment(b)?'Reprendre le paiement test':mode==='demo'?'Simuler le paiement':'Tester le paiement';
+    return `<div class="d-payment">
+      <div class="row">${status((mode==='demo'?'Simulation':'Paiement test')+' · '+paymentLabel(b),tone)}
+        ${canCheckout(s,mode)?button('checkout',action,s.id,'dark small'):''}
+        ${canSyncPayment(b,mode)?button('syncPayment','Vérifier le paiement',s.id):''}</div>
+      ${mode==='unavailable'?'<p>Le paiement test est indisponible.</p>':!validAmount(b)?'<p>Ce tarif ne permet pas le paiement test par carte.</p>':''}
+      ${locked?'<p>Ce paiement test bloque le désistement en ligne. '+link('contact','Contacter Vital Protect','text')+'</p>':''}
+    </div>`;
+  }
   function courseItem(s) {
     // Une nouvelle demande peut viser une date déjà abandonnée sur un ancien dossier.
     const b=s===wished&&s.myBooking?.status==='cancelled'?null:s.myBooking;
@@ -119,6 +145,7 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
         ${changed?`<p>Lors de votre demande, la session coûtait ${money(pending.requestedPrice)}.</p>`:''}
         ${!b&&courseAvailable(s)?'<p>Votre place sera réservée après confirmation de l’équipe.</p>':''}
         ${s.notes&&!ended&&!cancelled&&!withdrawn?`<details><summary>Informations pratiques</summary><p>${h(s.notes)}</p></details>`:''}
+        ${paymentInfo(s)}
       </div>
       ${canWithdraw(s)?button('cancelBooking','Me désister',s.id):''}</article>`;
   }
@@ -286,6 +313,12 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       confirmAction('Enregistrer un désistement',`Retirer ${h(reg.name)} des inscriptions confirmées ? Prévenez la personne directement. Cette action ne déclenche aucun remboursement.`,{type:'cancelRegistration',id},'Désistement enregistré');
     }
     if(task==='renew') renew();
+    if(task==='checkout'||task==='syncPayment'){
+      const s=courses.find(s=>s.id===id);
+      if(!s||!payable(s)||ctrl.disabled)return;
+      if(task==='checkout'&&canCheckout(s,mode))confirmCheckout(s,ctrl);
+      if(task==='syncPayment'&&canSyncPayment(s.myBooking,mode))paymentAction(s,ctrl);
+    }
     if(task==='cancelBooking'){
       const s=courses.find(s=>s.id===id);
       if(!s||!canWithdraw(s)){toast('Cette inscription ne peut plus être annulée. Actualisez la page.');return;}
@@ -293,6 +326,43 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
         {type:'cancelBooking',sessionId:s.id,bookingId:s.myBooking.id},'Désistement enregistré');
     }
   });
+  function confirmCheckout(s,ctrl){
+    const demo=mode==='demo';
+    const box=modal(demo?'Simuler le paiement':'Tester le paiement',`<form class="d-dialog" id="d-checkout">
+      <p><b>${courseName(s)} à ${h(s.city)} · ${money(s.myBooking.price)}</b><br>${h(courseTime(s))}</p>
+      <p>${demo?'Cette simulation reste dans la démonstration.':'Vous allez ouvrir Stripe en mode test. Utilisez uniquement une carte de test.'} Aucun débit réel.</p>
+      <p>Un paiement en cours ou validé bloque le désistement en ligne.</p>${errorBox}
+      <div class="row"><button type="button" class="btn secondary">Retour</button>
+      <button type="submit" class="btn dark">${demo?'Confirmer la simulation':'Continuer vers Stripe'}</button></div></form>`);
+    const form=box.querySelector('#d-checkout');
+    form.querySelector('button').onclick=closeModal;
+    form.onsubmit=e=>{e.preventDefault();if(!ctrl.disabled)paymentAction(s,ctrl,form);};
+  }
+  async function paymentAction(s,ctrl,form){
+    const buttons=[...ctrl.closest('.d-course').querySelectorAll('button'),...(form?.querySelectorAll('button')||[])];
+    buttons.forEach(b=>b.disabled=true);
+    const err=form?.querySelector('.d-error');
+    if(err)err.textContent='';
+    try{
+      const result=await run({type:form?'checkout':'syncPayment',sessionId:s.id,bookingId:s.myBooking.id});
+      if(!ctrl.isConnected)return;
+      if(form&&result?.url){
+        if(mode!=='test')throw Error('La simulation ne permet pas la redirection.');
+        if(form.isConnected&&form.closest('dialog')?.open){
+          const destination=checkoutDestination(result.url);
+          closeModal();
+          location.assign(destination);
+          return;
+        }
+      }
+      if(form?.isConnected)closeModal();
+      await render();
+      if(!form)toast('Statut du paiement vérifié.');
+    }catch(error){
+      if(err?.isConnected&&form.closest('dialog')?.open)err.textContent=error.message;
+      else toast(error.message);
+    }finally{buttons.forEach(b=>b.disabled=false);}
+  }
   async function save(form,action,msg,path){
     if(form.dataset.saving)return;
     form.dataset.saving='1';

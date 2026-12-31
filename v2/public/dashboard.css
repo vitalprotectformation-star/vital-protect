@@ -74,7 +74,9 @@
 .d-course-body details p{white-space:pre-line}
 .d-course-history{margin-top:15px}
 .d-courses .d-course-help{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:13px}
-.d-course-help a.btn.text{min-height:0;display:inline;font-size:inherit}
+.d-payment{display:grid;gap:6px;margin-top:12px}
+.d-payment p{font-size:13px;color:var(--muted)}
+.d-course-help a.btn.text,.d-payment a.btn.text{min-height:0;display:inline;font-size:inherit}
 .d-dialog #d-renew-detail{line-height:1.75}
 .d-cert h3{margin-top:12px}
 .d-cert p{margin:6px 0 13px}

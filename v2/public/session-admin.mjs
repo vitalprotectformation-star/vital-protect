@@ -1,4 +1,5 @@
-import {MODULES, PRICES, today, sessionCompatible, sessionRemaining, sessionPrice, sessionStarted, sessionEnded} from './model.mjs'
+import {MODULES, PRICES, today, sessionCompatible, sessionRemaining, sessionPrice, sessionStarted, sessionEnded,
+ paymentAllowsCancellation, paymentLabel, canSyncPayment} from './model.mjs'
 import {esc as h, icon, money, modal, closeModal, toast} from './ui.mjs'
 import {short, shortDay, matches, exportList} from './admin-data.mjs'
 
@@ -146,10 +147,21 @@ function available(state,s){
 const eligible=(s,q)=>sessionCompatible(s,q.type,q.modules)&&(q.type==='renewal'?q.status==='pending':q.decision==='accepted'&&['linked','waiting'].includes(q.accountStatus))
 const person=q=>`<div class="sa-name"><button class="ad-link" type="button" data-sa="request" data-id="${h(q.id)}">${h(q.name)} ${icon('chevron')}</button><small>${h(q.email)} · ${h(modules(q.modules))}</small></div>`
 
-function detail(root,s,requests,filtered){
+function paymentSummary(roster,mode){
+ const expected=roster.reduce((n,b)=>n+Math.round(b.price*100),0)
+ const paid=roster.reduce((n,b)=>n+(b.payment?.status==='paid'?Math.round(b.price*100):0),0)
+ return `<div class="sa-pay-summary">
+  <div><b>${mode==='demo'?'Simulation locale':'Paiements test'}</b>
+  <span>Réglé en test <strong>${money(paid/100)}</strong> sur ${money(expected/100)} attendus</span></div>
+  <small>${mode==='unavailable'?'Le compte Stripe de test n’est pas configuré. ':''}Aucun encaissement réel.</small>
+ </div>`
+}
+function detail(root,s,requests,filtered,mode){
  const roster=confirmed(s),departed=s.bookings.filter(b=>b.status==='cancelled')
  const cancelled=s.status==='cancelled',future=!sessionStarted(s)
  const canEdit=!cancelled&&(future||s.status==='draft')
+ const showPayments=!cancelled&&(mode||roster.some(b=>b.payment))
+ const canCancel=s.bookings.every(paymentAllowsCancellation)
  const open=status(s)==='published'
  const booked=new Map(requests.map(q=>[q.id,q]))
  const tariffs=s.type==='training'?s.modules.map((_,i)=>plural(i+1,'module')+' · '+money(s.prices[i+1])):['Forfait · '+money(s.prices[1])]
@@ -164,12 +176,17 @@ function detail(root,s,requests,filtered){
   if(!q)return ''
   const withdrawn=b.status==='cancelled'
   const out=!cancelled&&!withdrawn&&(future||sessionEnded(s)&&b.attendance==='absent')
+  const removable=paymentAllowsCancellation(b)
+  const tone=b.payment?.status==='paid'?'green':['review','failed'].includes(b.payment?.status)?'red':removable?'':'amber'
   const call=!cancelled&&!withdrawn&&!future&&!q.renewedAt
   return `<div class="sa-record">
    ${person(q)}
    <span class="sa-amount">${money(b.price)}</span>
+   ${showPayments&&!withdrawn?`<div class="sa-pay">${tag(paymentLabel(b),tone)}
+    ${canSyncPayment(b,mode)?command('syncPayment','Vérifier le paiement',b.id):''}</div>`:''}
    ${call?command('attendance',attendance[b.attendance||''],b.id,'secondary sa-att '+(b.attendance||'')):q.renewedAt&&!withdrawn&&!cancelled?tag('Recyclage validé','green'):''}
-   ${out?command('remove',future?'Désistement':'Retirer de la liste',b.id):''}
+   ${out&&removable?command('remove',future?'Désistement':'Retirer de la liste',b.id):''}
+   ${out&&!removable?'<small class="sa-locked">Le paiement test bloque le retrait de cette inscription.</small>':''}
   </div>`
  }
  const attendanceText=!cancelled&&!future&&roster.length?`<div class="sa-hint">${plural(roster.filter(b=>b.attendance==='present').length,'présent')} · ${plural(roster.filter(b=>b.attendance==='absent').length,'absent')} · ${roster.filter(b=>!b.attendance).length} à renseigner. Ouvrez ensuite chaque dossier pour valider la formation.</div>`:''
@@ -195,17 +212,19 @@ function detail(root,s,requests,filtered){
    <div class="row">${roster.length?command('csv',icon('download')+' Exporter en CSV'):''}
    ${open?command('add',icon('plus')+' Ajouter un inscrit','',''):''}</div></div>
    ${attendanceText}
+   ${showPayments?paymentSummary(roster,mode):''}
    ${roster.map(line).join('')||empty('Aucun inscrit',open?'Ajoutez une personne depuis son dossier de candidature retenue ou sa demande de recyclage.':'La liste se remplit à la confirmation des inscriptions.')}
    ${departed.length?`<details class="sa-removed"><summary>Désistements (${departed.length})</summary>${departed.map(line).join('')}</details>`:''}
   </section>
-  ${canEdit&&future?`<div class="sa-bottom">${command('cancel','Annuler la session','','secondary sa-danger')}</div>`:''}`
+  ${canEdit&&future?canCancel?`<div class="sa-bottom">${command('cancel','Annuler la session','','secondary sa-danger')}</div>`:
+   '<div class="ad-warning">Un paiement test en cours, validé ou à contrôler bloque l’annulation de cette session.</div>':''}`
 }
 
-function exportRoster(s,lookup){
- const header=['Parcours','Début','Heure','Fin','Heure de fin','Ville','Code postal','Adresse','Nom','E-mail','Téléphone','Modules','Tarif (€)','Présence']
+function exportRoster(s,lookup,mode){
+ const header=['Parcours','Début','Heure','Fin','Heure de fin','Ville','Code postal','Adresse','Nom','E-mail','Téléphone','Modules','Tarif (€)','Présence',mode==='demo'?'Paiement simulé':'Paiement test']
  const rows=confirmed(s).map(b=>{
   const q=lookup(b.requestId)
-  return [types[s.type],s.date,s.time,s.endDate,s.endTime,s.city,s.zip,s.address,q.name,q.email,q.phone,modules(q.modules),String(b.price).replace('.',','),attendance[b.attendance||'']]
+  return [types[s.type],s.date,s.time,s.endDate,s.endTime,s.city,s.zip,s.address,q.name,q.email,q.phone,modules(q.modules),String(b.price).replace('.',','),attendance[b.attendance||''],paymentLabel(b)]
  })
  exportList('session-'+s.date+(s.status==='cancelled'?'-annulee':''),[header,...rows])
 }
@@ -249,7 +268,7 @@ export function sessionAdmin(root,{state,route,render,run,openRequest}){
   return
  }
  const filtered=available(state,s)
- detail(root,s,state.requests,filtered)
+ detail(root,s,state.requests,filtered,state.paymentMode)
  function book(selected){
   const choices=filtered.filter(q=>eligible(s,q)&&(!selected||selected===q.id))
    .sort((a,b)=>Number(b.sessionId===s.id)-Number(a.sessionId===s.id)||a.name.localeCompare(b.name,'fr'))
@@ -274,23 +293,31 @@ export function sessionAdmin(root,{state,route,render,run,openRequest}){
   }
   form.onchange=fee;fee()
  }
- root.onclick=event=>{
+ root.onclick=async event=>{
   const btn=event.target.closest('[data-sa]')
-  if(!btn)return
+  if(!btn||btn.disabled)return
   const {sa,id}=btn.dataset
   const booking=s.bookings.find(b=>b.id===id)
   const who=booking&&request(booking.requestId)
   if(sa==='edit')editor(s,submit)
   if(sa==='request')openRequest(id)
-  if(sa==='csv')exportRoster(s,request)
+  if(sa==='csv')exportRoster(s,request,state.paymentMode)
+  if(sa==='syncPayment'&&booking?.status==='confirmed'&&canSyncPayment(booking,state.paymentMode)){
+   btn.disabled=true
+   try{
+    await run({type:'syncPayment',sessionId:s.id,bookingId:id})
+    if(btn.isConnected){await render();toast('Statut du paiement vérifié.')}
+   }catch(error){toast(error.message)}
+   finally{btn.disabled=false}
+  }
   if(sa==='book'||sa==='add')book(id)
-  if(sa==='cancel'){
+  if(sa==='cancel'&&s.bookings.every(paymentAllowsCancellation)){
    const session={...s,status:'cancelled'}
    delete session.bookings;delete session.remaining
    confirm('Annuler cette session ?',`<p>${h(s.city)} · ${h(schedule(s))}</p><p class="ad-info">Cette action est définitive. ${confirmed(s).length?'La liste des inscrits sera conservée. Prévenez les participants et prévoyez une autre date. Aucun e-mail automatique.':'La session disparaîtra du calendrier.'}</p>`,
     'Confirmer l’annulation',()=>({type:'session',session,expectedUpdatedAt:s.updatedAt}),'Session annulée.',true)
   }
-  if(sa==='remove'&&who)confirm('Retirer cette inscription ?',`<p>${h(who.name)} · ${h(s.city)} · ${h(dates(s))}</p><p>Le dossier pourra être inscrit à une autre date. Aucun e-mail ni remboursement automatique.</p>`,
+  if(sa==='remove'&&who&&paymentAllowsCancellation(booking))confirm('Retirer cette inscription ?',`<p>${h(who.name)} · ${h(s.city)} · ${h(dates(s))}</p><p>Le dossier pourra être inscrit à une autre date. Aucun e-mail ni remboursement automatique.</p>`,
    'Confirmer le retrait',()=>({type:'cancelBooking',sessionId:s.id,bookingId:id}),'Inscription retirée.',true)
   if(sa==='attendance'&&who)confirm('Émargement',`<p><b>${h(who.name)}</b> · ${h(s.city)}</p>${select('attendance','Présence',attendance,booking.attendance||'')}<small>La validation pédagogique reste une étape distincte.</small>`,
    'Enregistrer la présence',form=>({type:'attendance',sessionId:s.id,bookingId:id,attendance:form.elements.attendance.value,expected:booking.attendance}),'Émargement enregistré.')

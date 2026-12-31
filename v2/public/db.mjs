@@ -1,4 +1,4 @@
-import {act,snapshot} from './model.mjs'
+import {act,snapshot,sessionStarted,paymentAllowsCancellation} from './model.mjs'
 import {seed} from './seed.mjs'
 // Mode choisi uniquement par la construction, jamais à partir d'une URL.
 export const demo=true
@@ -31,21 +31,31 @@ async function remote(action){
  if(action?.type==='activate'&&res.ok&&data.activation)return {activation:data.activation}
  if(!res.ok||!data.state||!data.actor)throw new Error(data.error||'Le service est momentanément indisponible.')
  if(action?.type==='login'||action?.type==='logout')sessionVersion++
- actor=data.actor;state=data.state;return {id:data.id,invitation:data.invitation}
+ actor=data.actor;state=data.state;return {id:data.id,invitation:data.invitation,url:data.url}
 }
 export function choose(id){if(!demo)return;selected=id;try{sessionStorage.setItem('vp-trainer',id)}catch{}}
 export async function refresh(page){
  if(!demo)return remote()
  const db=read()
  actor=page==='admin'?{role:'admin'}:page==='espace'?{role:'trainer',trainerId:selected}:guest
- state=snapshot(db,actor)
+ state=snapshot(db,actor);state.paymentMode='demo'
 }
 export async function run(action){
  if(!demo)return remote(action)
  const apply=()=>{
   const db=structuredClone(read())
   let result
-  if(action.type==='demoTrainer'&&actor.role==='admin'){
+  if(action.type==='checkout'){
+   const s=db.sessions?.find(s=>s.id===action.sessionId)
+   const b=s?.bookings.find(b=>b.id===action.bookingId)
+   const q=b&&db.requests.find(r=>r.id===b.requestId)
+   if(actor.role!=='trainer'||!q||!actor.trainerId||actor.trainerId!==q.trainerId||
+     s.type!==q.type||!(q.type==='renewal'||q.type==='training'&&q.accountStatus==='linked'&&q.decision==='accepted')||
+     !['published','closed'].includes(s.status)||sessionStarted(s)||b.status!=='confirmed'||
+     !Number.isFinite(b.price)||b.price<0.5||!paymentAllowsCancellation(b))throw Error('Simulation indisponible pour cette inscription.')
+   b.payment={status:'paid',updatedAt:new Date().toISOString()}
+   result={id:b.id}
+  }else if(action.type==='demoTrainer'&&actor.role==='admin'){
    const name=action.name.trim(),email=action.email.toLowerCase().trim()
    if(name.length<2||db.trainers.some(t=>t.email.toLowerCase()===email))throw Error('Indiquez un nom et une adresse fictive distincte.')
    const id=crypto.randomUUID()
@@ -66,7 +76,7 @@ export async function run(action){
    if(fresh)result.invitation={demo:true,email:fresh.email}
   }
   if(local)localStorage.setItem(key,JSON.stringify(db));else volatileDB=db
-  state=snapshot(db,actor);return result
+  state=snapshot(db,actor);state.paymentMode='demo';return result
  }
  return navigator.locks?navigator.locks.request(key,apply):apply()
 }

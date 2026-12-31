@@ -29,6 +29,11 @@
 .sa-name svg{width:14px}
 .sa-name small{display:block;margin-top:3px;font-size:12px}
 .sa-amount{font-weight:700;font-size:14px;margin-right:6px}
+.sa-pay-summary{margin:0 22px 18px;padding:12px 15px;border-radius:10px;background:#eff6fc;color:#243f60;font-size:14px}
+.sa-pay-summary>div,.sa-pay{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.sa-pay-summary>div{justify-content:space-between}
+.sa-pay-summary small,.sa-locked{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.sa-locked{flex-basis:100%;margin:0;color:#7a4316}
 .sa-removed{font-size:13px;border-top:1px solid var(--line);color:var(--muted)}
 .sa-removed summary{font-weight:700;padding:15px 22px}
 .sa-bottom{text-align:right}
@@ -53,7 +58,7 @@
  .sa-line .ad-cap{flex-basis:24%}
  .sa-gauge{flex-basis:160px}
  .sa-record,.sa-removed summary,.sa-info{padding-inline:15px}
- .sa-hint{margin-inline:15px}
+.sa-hint,.sa-pay-summary{margin-inline:15px}
  .sa-line .ad-badge{min-width:0}
 }
 @media(max-width:560px){

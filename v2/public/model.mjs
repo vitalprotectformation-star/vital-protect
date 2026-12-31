@@ -52,6 +52,8 @@ const withoutInvite=({inviteHash,inviteAttemptAt,...fields})=>fields
 // Les sessions sont organisées par Vital Protect. Leurs inscrits proviennent
 // des dossiers du réseau, indépendamment des stages ouverts au grand public.
 const sessionFields=['id','type','modules','date','time','endDate','endTime','city','zip','address','capacity','prices','notes','status']
+const bookingFields=['id','status','price','attendance']
+const adminBookingFields=[...bookingFields,'requestId','createdAt']
 const paris=new Intl.DateTimeFormat('sv-SE',{
  timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
 })
@@ -68,6 +70,29 @@ export function sessionRemaining(s){
 export const sessionCompatible=(s,type,modules=[])=>!!s&&s.type===type&&Array.isArray(modules)&&
  modules.every(m=>hasModule(m)&&s.modules.includes(m))
 export const sessionPrice=(s,modules)=>s.prices[s.type==='renewal'?1:modules.length]
+
+// Seul le serveur modifie le paiement. Aucun identifiant ni lien de paiement
+// ne doit figurer dans les vues, même pour l'administration.
+function bookingView(b,fields){
+ const row=pick(b,fields)
+ if(b.payment!=null){
+  const {status,updatedAt}=b.payment
+  row.payment={status:typeof status==='string'?status:'review'}
+  if(typeof updatedAt==='string'||Number.isFinite(updatedAt))row.payment.updatedAt=updatedAt
+ }
+ return row
+}
+export const paymentAllowsCancellation=b=>b.payment==null||['expired','failed'].includes(b.payment.status)
+const paymentLabels={
+ creating:'Création en cours',open:'Ouvert',processing:'En traitement',paid:'Réglé',
+ expired:'Expiré',failed:'Échec',review:'À contrôler'
+}
+export function paymentLabel(b){
+ if(b.payment==null)return b.price===0?'Gratuit':'Non initié'
+ const {status}=b.payment
+ return Object.hasOwn(paymentLabels,status)?paymentLabels[status]:paymentLabels.review
+}
+export const canSyncPayment=(b,mode)=>mode==='test'&&['open','processing'].includes(b.payment?.status)
 
 function sessionView(db,self){
  const mine=new Map()
@@ -86,7 +111,7 @@ function sessionView(db,self){
   const row={...pick(s,sessionFields),remaining:sessionRemaining(s)}
   if(b){
    const r=mine.get(b.requestId)
-   row.myBooking={...pick(b,['id','status','price','attendance']),modules:r.modules}
+   row.myBooking={...bookingView(b,bookingFields),modules:r.modules}
    if(r.type==='renewal')row.myBooking.requestId=r.id
   }
   sessions.push(row)
@@ -98,7 +123,9 @@ export function snapshot(db,actor){
  if(actor.role==='admin')return {
   trainers:db.trainers.map(withoutInvite),stages:db.stages.map(s=>({...withoutInvite(s),remaining:remaining(db,s)})),
   registrations:db.registrations.map(withoutInvite),requests:db.requests.map(withoutInvite),
-  ...(db.sessions?{sessions:db.sessions.map(s=>({...s,remaining:sessionRemaining(s)}))}:{})
+  ...(db.sessions?{sessions:db.sessions.map(s=>({
+   ...s,bookings:s.bookings.map(b=>bookingView(b,adminBookingFields)),remaining:sessionRemaining(s)
+  }))}:{})
  }
  const self=actor.role==='trainer'&&db.trainers.find(t=>t.id===actor.trainerId&&!t.pendingActivation)
  const owns=id=>!!self&&self.id===id
@@ -148,6 +175,7 @@ function saveSession(db,a,at){
  const updatedAt=updated(old,at)
  if(input.status==='cancelled'){
   must(old,'Session introuvable.')
+  must(old.bookings.every(paymentAllowsCancellation),'Vérifiez les paiements des inscrits avant d’annuler cette session.')
   Object.assign(old,{status:'cancelled',updatedAt})
   for(const b of old.bookings.filter(confirmed)){
    const r=db.requests.find(q=>q.id===b.requestId)
@@ -236,6 +264,8 @@ function changeBooking(db,a,at,admin,t){
  must(s.status!=='cancelled'&&confirmed(b),'Cette inscription est annulée.')
  if(a.type==='cancelBooking'){
   must(!sessionStarted(s)||admin&&sessionEnded(s)&&b.attendance==='absent','La session a déjà commencé.')
+  must(paymentAllowsCancellation(b),admin?'Vérifiez le paiement avant de retirer cette inscription.':
+   'Désistement impossible en ligne. Contactez Vital Protect pour vérifier le paiement.')
   b.status='cancelled'
   if(r.type==='renewal'){
    delete r.sessionId

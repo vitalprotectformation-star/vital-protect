@@ -1,1 +1,1 @@
-{"name":"vital-protect-reseau","private":true,"type":"module","scripts":{"build":"node v2/build.mjs","test":"node --test v2/tests/*.test.mjs v2/server/*.test.mjs"}}
+{"name":"vital-protect-reseau","private":true,"type":"module","scripts":{"build":"node v2/build.mjs","test":"node --test v2/tests/*.test.mjs v2/server/*.test.mjs"},"dependencies":{"stripe":"23.4.0"}}
