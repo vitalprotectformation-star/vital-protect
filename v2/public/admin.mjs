@@ -18,7 +18,7 @@ const data=(what,id)=>`type="button" data-ad="${what}" data-id="${attr(id)}" ari
 const dayText=d=>d?shortDay(new Date(d).toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'})):''
 const stateColor=key=>['expired','held','invalid','declined','cancelled'].includes(key)?'red':
  ['valid','published','accepted','active','renewed'].includes(key)?'green':
- ['urgent','soon','unqualified','incomplete','reviewing'].includes(key)?'amber':key==='pending'?'blue':''
+ ['urgent','soon','unqualified','incomplete','reviewing','waiting'].includes(key)?'amber':key==='pending'?'blue':''
 const stateTag=(name,key)=>badge(name,stateColor(key))
 const panel=(title,body,more='')=>`<section class="ad-panel"><div class="ad-panelhead"><h2>${title}</h2>${more}</div>${body}</section>`
 const linkButton=demo=>cmd('linkTrainer','',icon('plus')+(demo?'Ajouter un formateur':'Rattacher un formateur'),'')
@@ -28,7 +28,7 @@ const lines={
   ${who(q,types[q.type]+(q.city?' · '+q.city:''))}
   <span class="ad-col">${h(q.modules.map(short).join(' · ')||'—')}</span>
   <span class="ad-col">${dayText(q.createdAt)}</span>
-  ${stateTag(decisions[decision(q)],decision(q))}${icon('chevron')}</button>`,
+  ${q.accountStatus==='waiting'?stateTag('À activer','waiting'):stateTag(decisions[decision(q)],decision(q))}${icon('chevron')}</button>`,
  member:({t,status,active,stages})=>`<button class="ad-line ad-member-line" ${data('member',t.id)}>
   ${who(t)}<span class="ad-col">${active.length?active.map(m=>m.short).join(' · '):'Aucun module actif'}</span>
   <span class="ad-col">${stages} à venir</span>${stateTag(profileState[status],status)}${icon('chevron')}</button>`,
@@ -55,7 +55,9 @@ function overview(reg,demo){
   ${who(q,types[q.type]+(q.city?' · '+q.city:''))}<small>${dayText(q.createdAt)}</small>${icon('chevron')}</button>`).join('')
  const dates=[...due,...expired.slice().reverse()].slice(0,5).map(q=>`<button class="ad-preview" ${data('member',q.t.id)} data-module="${q.m.id}">
   <span><b>${h(q.t.name)}</b><small>${q.m.short} · ${shortDay(q.until)}</small></span>${stateTag(q.label,q.key)}${icon('chevron')}</button>`).join('')
- const onboarding=!members.length?`<section class="ad-guide"><div>${icon('users')}</div><div><h2>Accueillir votre premier formateur</h2><p>${demo?'Ajoutez une fiche fictive':'Rattachez un compte Vital Protect confirmé'}, puis ouvrez sa fiche pour valider les modules enseignés. Le formateur complétera son profil et publiera ses dates depuis son espace.</p></div></section>`:''
+ const waiting=members.filter(m=>m.status==='waiting').length
+ const onboarding=!members.length?`<section class="ad-guide"><div>${icon('users')}</div><div><h2>Accueillir votre premier formateur</h2><p>Retenez sa candidature dans les demandes. Sa fiche sera créée automatiquement. Après activation, validez les modules qu’il pourra enseigner.</p></div></section>`:
+  waiting?`<a class="ad-warning" href="${path('formateurs/activation')}">${icon('mail')}<span>${waiting} ${waiting===1?'compte en attente':'comptes en attente'} d’activation</span>${icon('arrow')}</a>`:''
  const warning=blocked.length?`<a class="ad-warning" href="${path('stages/bloques')}">${icon('shield')}<span>${blocked.length} stage${blocked.length>1?'s':''} hors ligne · ${blocked.reduce((total,row)=>total+row.confirmed.length,0)} inscription(s) à vérifier</span>${icon('arrow')}</a>`:''
  return `<div class="ad-kpis">${kpis}</div>${onboarding}${warning}
  <div class="ad-panels">${panel('Dernières demandes',latest||empty('Aucune demande en attente','Les candidatures et les messages apparaîtront ici.','mail'),go('demandes'))}
@@ -90,7 +92,7 @@ function list(root,page,sub,reg){
      selector('kind','Type',{'':'Tous les types',...types},sub==='recyclages'?'renewal':'')+city,
    include:(q,f)=>matches(f.q,q.name,q.city,q.email,q.phone,q.message,...q.modules.map(short))&&(!f.kind||q.type===f.kind)&&
     (!f.area||q.type==='local'&&'v'+norm(q.city)===f.area)&&(f.status==='open'?q.status==='pending':f.status==='archived'?q.status==='processed':f.status==='all'||decision(q)===f.status)},
-  formateurs:{source:reg.members,render:lines.member,filters:selector('status','Profil',{'':'Tous les profils',...profileState})+mod,
+  formateurs:{source:reg.members,render:lines.member,filters:selector('status','Profil',{'':'Tous les profils',...profileState},sub==='activation'?'waiting':'')+mod,
    include:({t,status,active},f)=>matches(f.q,t.name,t.email,t.phone,t.city,t.zip)&&(!f.status||status===f.status)&&(!f.mod||active.some(m=>m.id===f.mod))},
   habilitations:{source:reg.qualifications,render:lines.credential,
    filters:selector('status','Échéance',{'':'Toutes les échéances',due:'Sous 60 jours',urgent:'Sous 30 jours',soon:'31 à 60 jours',expired:'Expirées',current:'En cours de validité',requested:'Recyclage demandé'},sub==='echeances'?'due':'')+mod,
@@ -130,29 +132,93 @@ const contact=t=>`<div class="ad-contact">${t.email?`<a href="mailto:${h(encodeU
  ${t.phone?`<a href="tel:${h(t.phone.replace(/[^+0-9]/g,''))}">${icon('phone')}${h(t.phone)}</a>`:''}</div>`
 const errorBox='<p class="err" role="alert"></p>'
 const note=txt=>`<p class="ad-info">${txt}</p>`
+function applicationInfo(q,demo){
+ if(q.accountStatus==='linked')return note('Compte rattaché. Les habilitations se gèrent séparément depuis la fiche du formateur.')
+ if(q.accountStatus==='waiting'){
+  const expires=q.inviteExpiresAt&&localTime(q.inviteExpiresAt)
+  const detail=demo?'Simulez la première connexion sans saisir de mot de passe.':
+    (expires?(Date.parse(q.inviteExpiresAt)>Date.now()?'Lien valable jusqu’au ':'Lien expiré le ')+expires+'. ':'')+
+     'Un nouveau lien remplace le précédent. Rouvrir ou refuser la candidature annule l’invitation.'
+  return '<div class="ad-invitation"><b>En attente d’activation</b><p>'+detail+'</p>'+
+   action(demo?'demoActivate':'invite',q.id,demo?'Simuler la première connexion':'Renouveler le lien','')+'</div>'
+ }
+ return note('En retenant cette candidature, vous ouvrez un accès privé sans habilitation. Si le compte existe déjà et que son adresse est confirmée, le rattachement est automatique.')
+}
+
+function welcome(invitation,id,demo,run){
+ if(!invitation){
+  modal('Compte rattaché',`<div class="ad-sheet"><p>Le formateur peut se connecter avec son mot de passe habituel. Ses habilitations restent inchangées.</p>
+   <div class="row"><a class="btn" href="#/admin/formateurs" data-cmd="done">Voir les formateurs</a></div></div>`)
+  return
+ }
+ const address=h(invitation.email)
+ if(demo){
+  const dlg=modal('Fiche privée créée',`<div class="ad-sheet"><p>Le dossier de <b>${address}</b> est prêt. Sur le site, vous pourrez transmettre un lien d’activation personnel.</p>
+   ${note('Démonstration locale. Aucun envoi, aucun mot de passe et aucune habilitation automatique.')}
+   <button id="ad-try" class="btn">Simuler la première connexion</button>${errorBox}</div>`)
+  dlg.querySelector('#ad-try').onclick=async e=>{
+   e.target.disabled=true
+   try{await run({type:'demoActivate',id});closeModal();location.hash='/espace'}
+   catch(error){dlg.querySelector('.err').textContent=error.message;e.target.disabled=false}
+  }
+  return
+ }
+ const href=new URL('/#/activation/'+invitation.token,invitation.origin||location.origin).href
+ const dlg=modal('Invitation prête',`<div class="ad-sheet">
+  <p>Transmettez ce lien uniquement à <b>${address}</b>. Aucun message n’a été envoyé.</p>
+  <div class="ad-invitation">
+   <label class="field">Lien d’activation<input id="invite-link" type="text" autocomplete="off" readonly value="${h(href)}"></label>
+   <small>Valable jusqu’au ${localTime(invitation.expiresAt)} · heure de Paris</small>
+   <button type="button" class="btn" id="invite-copy">${icon('link')} Copier le lien</button>
+   <small id="invite-status" role="status"></small>
+  </div>
+  ${note('Cette version privée nécessite aussi un accès Vercel. Après fermeture, vous pourrez générer un nouveau lien depuis la fiche du formateur.')}
+  <div class="row">${cmd('done','','Fermer')}</div></div>`)
+ const input=dlg.querySelector('#invite-link'),status=dlg.querySelector('#invite-status')
+ dlg.querySelector('#invite-copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(input.value);status.textContent='Lien copié.'}
+  catch{input.focus();input.select();status.textContent='Lien sélectionné. Copiez-le avec votre navigateur.'}
+ }
+ input.onfocus=()=>input.select()
+ // Le même dialog sert à la confirmation et au lien. L'événement de
+ // fermeture précédent peut arriver alors que le nouveau lien est affiché.
+ function clearInvite(){
+  if(dlg.open&&input.isConnected)return
+  input.value=''
+  input.removeAttribute('value')
+  dlg.removeEventListener('close',clearInvite)
+ }
+ dlg.addEventListener('close',clearInvite)
+}
+
 function requestSheet(q,demo){
  const fee=q.type==='training'?PRICES.training[q.modules.length]:q.type==='renewal'?PRICES.renewal:0
  const open=q.status==='pending',current=q.decision||q.status
- const options=q.renewedAt?{processed:'Recyclage validé'}:{pending:'À traiter',reviewing:'En cours',...(q.type==='training'?{accepted:'Candidature retenue'}:{}),declined:'Refusée',processed:'Traitée'}
+ const options=q.accountStatus==='linked'?{accepted:'Candidature retenue'}:q.renewedAt?{processed:'Recyclage validé'}:{pending:'À traiter',reviewing:'En cours',...(q.type==='training'?{accepted:'Candidature retenue'}:{}),declined:'Refusée',processed:'Traitée'}
  return `<div class="ad-sheethead">${who(q,q.city||'Ville non renseignée')}${stateTag(decisions[decision(q)],decision(q))}</div>
  ${contact(q)}<small>Reçue le ${localTime(q.createdAt)}</small>
  ${q.modules.length?`<p><b>${q.modules.map(short).join(' · ')}</b>${fee?' · '+money(fee):''}</p>`:''}
  ${q.message?`<p class="ad-msg">${h(q.message)}</p>`:''}
  ${q.until?note('Recyclage validé jusqu’au '+dateFr(q.until)+'.'):''}
- ${q.type==='training'?note('Retenir une candidature classe le dossier. Le rattachement du compte et la validation pédagogique sont deux décisions distinctes.'):''}
+ ${q.type==='training'?applicationInfo(q,demo):''}
  ${q.type==='renewal'&&open?note('Seule la validation du recyclage renouvelle les modules. Classer le dossier conserve les échéances actuelles.'):''}
  <div class="row">
- ${q.type==='training'&&current!=='declined'?cmd('linkTrainer',q.id,demo?'Créer une fiche de démonstration':'Rattacher ce candidat'):''}
- ${q.trainerId?cmd('qualify',q.trainerId,'Habilitations'):''}
+ ${q.type==='training'&&!q.accountStatus&&current!=='declined'?cmd('linkTrainer',q.id,demo?'Retenir la candidature · démonstration':'Retenir la candidature',''):''}
+ ${q.trainerId&&q.accountStatus!=='waiting'?cmd('qualify',q.trainerId,'Habilitations'):''}
  ${q.type==='renewal'&&open?cmd('renew',q.id,'Valider le recyclage',''):''}</div>
  <form class="ad-form" id="ad-review">
  ${selector('decision','Suivi du dossier',options,current)}
  <label class="field">Note interne<textarea rows="3" name="note" maxlength="1500" placeholder="Prochaine étape, date de rappel…">${h(q.adminNote)}</textarea></label>
  <small>Réservé à l’administration. Aucun message automatique.</small>
  ${errorBox}<div class="row"><button class="btn small" type="submit">Enregistrer le suivi</button>
- ${open?cmd('process',q.id,'Marquer comme traitée'):''}</div></form>${historyView(q)}`
+ ${open?cmd('process',q.id,q.type==='training'?'Classer sans retenir':'Marquer comme traitée'):''}</div></form>${historyView(q)}`
 }
-function memberSheet(t,reg,mod){
+function memberSheet(t,reg,mod,demo){
+ if(t.pendingActivation){
+  const q=reg.requests.find(r=>r.trainerId===t.id&&r.accountStatus==='waiting')
+  if(!q)return note('Actualisez la liste des formateurs.')
+  return contact(q)+applicationInfo(q,demo)+action('request',q.id,'Voir la candidature')
+ }
  const status=reg.members.find(x=>x.t===t).status
  const stages=reg.events.filter(x=>x.t===t&&x.future&&x.s.status!=='cancelled')
  const r=reg.renewals.get(t.id)
@@ -220,20 +286,33 @@ export function admin(root,{state,route,render,run,demo}){
  function dialog(title,html,save){
   const d=modal(title,'<div class="ad-sheet">'+html+'</div>')
   const box=d.querySelector('.ad-sheet')
-  box.onclick=dispatch
+  box.onclick=event=>{
+   const approve=event.target.closest('[data-cmd=linkTrainer]')
+   if(!approve)return dispatch(event)
+   const q=reg.requests.find(r=>r.id===approve.dataset.id&&r.type==='training')
+   if(!q)return
+   const comment=box.querySelector('[name=note]').value
+   dialog('Retenir la candidature',`<form class="ad-form">
+    <label class="field">Candidat<input name="name" readonly value="${h(q.name)}"></label>
+    <label class="field">Adresse du compte<input name="email" readonly value="${h(q.email)}"></label>
+    <p>Un compte confirmé sera rattaché immédiatement. Sinon, vous recevrez un lien à transmettre au candidat.</p>
+    ${note('La nouvelle fiche reste privée. Aucun module ne sera validé et aucune invitation ne sera envoyée automatiquement.')}
+    ${errorBox}<button class="btn">Confirmer la candidature</button></form>`,()=>[
+     {type:'review',id:q.id,decision:'accepted',note:comment,expected:q.decision||q.status,expectedUpdatedAt:q.updatedAt||''},'Candidature retenue.'])
+  }
   const form=box.querySelector('form')
   if(form&&save){
    if(form.id==='ad-review'){
     const values=()=>new URLSearchParams(new FormData(form)).toString()
     const initial=values()
     box.addEventListener('click',event=>{
-     const action=event.target.closest('[data-cmd]')
-     if(!action||action.dataset.cmd==='process'||values()===initial)return
+     const action=event.target.closest('[data-cmd],[data-ad]')
+     if(!action||['linkTrainer','process'].includes(action.dataset.cmd)||values()===initial)return
      if(!window.confirm('Le suivi du dossier a été modifié. Continuer sans enregistrer ces changements ?')){
       event.preventDefault()
-      event.stopPropagation()
+      event.stopImmediatePropagation()
      }
-    })
+    },true)
    }
    let busy=false
    const post=async event=>{
@@ -246,7 +325,13 @@ export function admin(root,{state,route,render,run,demo}){
     controls.forEach(button=>button.disabled=true)
     try{
      const [request,msg]=save(values,finished)
-     await run(request)
+     const affected=reg.requests.find(q=>q.id===request.id)
+     const approved=request.type==='invite'||request.type==='review'&&request.decision==='accepted'&&!affected?.accountStatus
+     if(request.type==='review'&&affected?.accountStatus==='waiting'&&request.decision!=='accepted'&&
+       !window.confirm('Retirer cette acceptation et annuler le lien d’activation ?')){
+      controls.forEach(button=>button.disabled=false);busy=false;return
+     }
+     const response=await run(request)
      if(!box.isConnected||!d.open)return
      closeModal()
      const filters=root.querySelector('.ad-filters'),query=filters?Object.fromEntries(new FormData(filters)):null
@@ -258,6 +343,7 @@ export function admin(root,{state,route,render,run,demo}){
       }
       next.dispatchEvent(new Event('input'))
      }
+     if(approved&&root.querySelector('.ad-shell')&&!d.open)return welcome(response.invitation,request.id,demo,run)
      toast(msg)
     }catch(error){
      const label=form.querySelector('.err')
@@ -267,7 +353,12 @@ export function admin(root,{state,route,render,run,demo}){
    }
    form.onsubmit=post
    const quick=box.querySelector('[data-cmd=process]')
-   if(quick)quick.onclick=post
+   if(quick){
+    quick.onclick=post
+    const decision=form.elements.decision
+    const initial=decision.value
+    decision.addEventListener('change',()=>{quick.hidden=decision.value!==initial})
+   }
   }
   d.querySelector('.x').focus()
  }
@@ -278,12 +369,20 @@ export function admin(root,{state,route,render,run,demo}){
   const q=reg.requests.find(r=>r.id===id),person=reg.members.find(x=>x.t.id===id)?.t
   const row=reg.events.find(x=>x.s.id===id)
   if(ad==='refresh'){render();return}
+  if(ad==='invite'&&q?.accountStatus==='waiting'){
+   dialog('Renouveler le lien',`<p>Le lien précédent de <b>${h(q.email)}</b> cessera de fonctionner. Si cette adresse vient d’être confirmée, le compte sera directement rattaché.</p>
+    <form class="ad-form">${errorBox}<button class="btn">Confirmer le renouvellement</button></form>`,
+    ()=>[{type:'invite',id,expectedUpdatedAt:q.updatedAt},'Lien renouvelé.'])
+  }
+  if(ad==='demoActivate'&&demo&&q?.accountStatus==='waiting'){
+   welcome({email:q.email},id,true,run)
+  }
   if(ad==='request'&&q){
    dialog(types[q.type],requestSheet(q,demo),(v,finished)=>[
     {type:'review',id,decision:finished?'processed':v.decision,note:v.note,expected:q.decision||q.status,expectedUpdatedAt:q.updatedAt||''},
     finished?'Demande traitée.':'Suivi enregistré.'])
   }
-  if(ad==='member'&&person)dialog(person.name,memberSheet(person,reg,module))
+  if(ad==='member'&&person)dialog(person.name,memberSheet(person,reg,module,demo))
   if(ad==='stage'&&row)dialog('Suivi du stage',stageSheet(row))
   if(ad==='attendees'&&row)exportList('inscrits-'+row.s.date,[['Date','Ville','Module','Participant','E-mail','Téléphone'],...row.confirmed.map(p=>[row.s.date,row.s.city,short(row.s.module),p.name,p.email,p.phone])])
   if(ad==='edit'&&person)dialog('Modifier le profil',correction(person),profile=>[{type:'editTrainer',trainerId:id,profile},'Coordonnées mises à jour.'])

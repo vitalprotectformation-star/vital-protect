@@ -1,4 +1,5 @@
 // Fonction Node Vercel. Hors du répertoire statique v2/public.
+import { activate, provision } from '../v2/server/invitations.mjs';
 import { act, snapshot } from '../v2/public/model.mjs';
 import { configuration, HttpError, supabase } from '../v2/server/supabase.mjs';
 
@@ -53,6 +54,10 @@ async function actionFrom(req) {
 async function processRequest(req, res, db) {
   const action = req.method === 'POST' ? await actionFrom(req) : null;
   let token = session(req);
+  if (action?.type === 'activate') {
+    if (token) throw new HttpError(422, 'Déconnectez-vous avant d’utiliser un lien d’activation.');
+    return activate(db, action);
+  }
   if (action?.type === 'logout') {
     res.setHeader('Set-Cookie', cookie('', 0));
     // La suppression locale reste effective si Auth est momentanément indisponible.
@@ -64,7 +69,7 @@ async function processRequest(req, res, db) {
   if (login) token = login.token;
   if (login) {
     try {
-      const { state, actor } = await db.read(await db.identity(token));
+      const { state, actor } = await db.read(await db.identity(token), true);
       const view = snapshot(state, actor);
       res.setHeader('Set-Cookie', cookie(token, login.maxAge));
       return { actor, state: view };
@@ -85,6 +90,10 @@ async function processRequest(req, res, db) {
     if (!write) return { actor, state: snapshot(state, actor) };
     if (action.type === 'linkTrainer') {
       if (actor.role !== 'admin') throw new HttpError(422, 'Accès administrateur requis.');
+      if (typeof action.email === 'string' && state.requests.some(q => q.accountStatus === 'waiting' &&
+          q.email.toLowerCase() === action.email.trim().toLowerCase())) {
+        throw new HttpError(422, 'Cette adresse a une candidature en attente d’activation. Ouvrez sa fiche pour actualiser le rattachement.');
+      }
       await db.linkTrainer(userId, action.email, action.name);
       const next = await db.read(userId);
       return { actor: next.actor, state: snapshot(next.state, next.actor) };
@@ -93,11 +102,21 @@ async function processRequest(req, res, db) {
     if (actor.role !== original.role || actor.trainerId !== original.trainerId) {
       throw new HttpError(403, 'Vos droits ont changé. Reconnectez-vous.');
     }
+    const issue = action.type === 'invite';
+    const candidate = (issue || (action.type === 'review' && action.decision === 'accepted')) &&
+      state.requests.find(q => q.id === action.id && q.type === 'training');
+    const prepare = candidate && !candidate.accountStatus;
     let result;
     try {
-      result = act(state, action, actor);
+      if (!issue) result = act(state, action, actor);
     } catch (error) {
       throw new HttpError(422, error?.constructor === Error ? error.message : 'Action non valide.');
+    }
+    if (issue || prepare) {
+      const completed = await provision(db, userId, row, candidate, issue ? action : null);
+      if (!completed) continue;
+      const { state: saved, actor: current } = completed.row;
+      return { id: candidate.id, invitation: completed.invitation, actor: current, state: snapshot(saved, current) };
     }
     if (await db.save(userId, row)) return { id: result.id, actor, state: snapshot(state, actor) };
     // Conflit de révision. On relit tout et on rejoue la validation métier,

@@ -45,7 +45,7 @@ test('actions de modération réservées à l’administration',()=>{
   for(const role of [trainer,other,guest])denied(db,action,role)
  }
 })
-test('suivi de candidature et note privée sans création ni habilitation automatique',()=>{
+test('suivi de candidature, note privée et fiche en attente sans habilitation automatique',()=>{
  const db=seed(),r=request(db),id=r.id,before=structuredClone(db.trainers)
  const review=(decision,options={})=>act(db,{type:'review',id,decision,...options},admin)
  review('reviewing',{expected:'pending',note:'  Documents à examiner  '})
@@ -60,8 +60,12 @@ test('suivi de candidature et note privée sans création ni habilitation automa
  assert.equal(r.status,'processed')
  assert.equal(r.decision,'accepted')
  assert.equal(r.adminNote,'Dossier complet')
- assert.deepEqual(db.trainers,before)
+ assert.equal(r.accountStatus,'waiting')
+ assert.equal(r.trainerId,db.trainers.at(-1).id)
+ assert.deepEqual(db.trainers.at(-1).qualifications,{})
+ assert.deepEqual(db.trainers.slice(0,-1),before)
  review('pending',{note:''})
+ assert.deepEqual(db.trainers,before)
  assert.equal(r.status,'pending')
  assert.equal(r.adminNote,'')
  act(db,{type:'process',id},admin)
@@ -179,4 +183,107 @@ test('les décisions sont tracées sur les objets concernés sans fuite et limit
  assert.ok(r.history.every(({at,label})=>Number.isFinite(Date.parse(at))&&label.length>0))
  assert.equal(snapshot(db,admin).requests.find(q=>q.id===r.id).history.length,50)
  checkPrivate(db)
+})
+
+test('une seule fiche privée par acceptation, y compris si l’adresse est déjà publique ailleurs',()=>{
+ const db=seed(),initial=structuredClone(db.trainers),r=request(db)
+ r.email=db.trainers[0].email
+ r.city='A'.repeat(100)
+ const action={type:'review',id:r.id,decision:'accepted'}
+ const {id}=act(db,action,admin)
+ assert.equal(id,r.id)
+ assert.match(r.trainerId,/^[a-f0-9-]{36}$/)
+ assert.deepEqual(db.trainers.at(-1),{
+  id:r.trainerId,name:r.name,city:r.city.slice(0,90),zip:'',lat:null,lng:null,
+  email:'',phone:'',photo:'',bio:'',visible:false,qualifications:{},pendingActivation:true
+ })
+ const snapshotBefore=structuredClone(db.trainers)
+ r.inviteHash='valeur-interne-de-test'
+ r.inviteAttemptAt='2027-01-03T17:00:00Z'
+ r.inviteExpiresAt='2027-01-03T18:00:00Z'
+ act(db,{...action,note:'Note confidentielle'},admin)
+ act(db,action,admin)
+ assert.deepEqual(db.trainers,snapshotBefore)
+ assert.equal(r.trainerId,snapshotBefore.at(-1).id)
+ assert.deepEqual(db.trainers.slice(0,-1),initial)
+ assert.equal(r.accountStatus,'waiting')
+ for(const role of [admin,guest,trainer,other,{role:'trainer',trainerId:r.trainerId}]){
+  const view=snapshot(db,role)
+  assert(!JSON.stringify(view).includes('valeur-interne-de-test'))
+  assert(!JSON.stringify(view).includes('inviteAttemptAt'))
+  if(role===admin)assert.equal(view.requests.at(-1).inviteExpiresAt,r.inviteExpiresAt)
+  else{
+   assert(!view.requests.some(q=>q.id===r.id))
+   assert(!view.trainers.some(t=>t.id===r.trainerId))
+  }
+ }
+ assert.equal(r.inviteHash,'valeur-interne-de-test')
+ const second=request(db)
+ second.email=' '+r.email.toUpperCase()+' '
+ denied(db,{...action,id:second.id})
+})
+test('un retrait annule l’invitation et préserve le dossier et les autres formateurs',()=>{
+ const db=seed(),r=request(db),initial=structuredClone(db.trainers)
+ act(db,{type:'review',id:r.id,decision:'accepted'},admin)
+ const first=r.trainerId
+ Object.assign(r,{inviteHash:'valeur-interne-de-test',inviteAttemptAt:'2027-01-03T17:00:00Z',inviteExpiresAt:'2027-01-03T18:00:00Z'})
+ act(db,{type:'review',id:r.id,decision:'declined',note:'Décision revue'},admin)
+ assert.deepEqual(db.trainers,initial)
+ for(const key of ['accountStatus','trainerId','inviteHash','inviteAttemptAt','inviteExpiresAt'])assert(!(key in r))
+ assert.equal(r.history.length,2)
+ assert.equal(r.adminNote,'Décision revue')
+ assert.equal(r.decision,'declined')
+ act(db,{type:'review',id:r.id,decision:'accepted'},admin)
+ assert.notEqual(r.trainerId,first)
+ const saved=db.trainers.at(-1)
+ for(const patch of [{bio:'Profil renseigné'},{pendingActivation:false},{qualifications:{pro:until()}},{history:[{at:'test',label:'test'}]}]){
+  db.trainers[db.trainers.length-1]={...saved,...patch}
+  denied(db,{type:'process',id:r.id})
+ }
+ db.trainers[db.trainers.length-1]=saved
+ db.stages.push({...db.stages[0],trainerId:r.trainerId,id:'stage-inattendu'})
+ denied(db,{type:'review',id:r.id,decision:'reviewing'})
+})
+test('un profil en attente ne peut ni être modifié, ni publier, ni être habilité',()=>{
+ const db=seed(),r=request(db)
+ act(db,{type:'review',id:r.id,decision:'accepted'},admin)
+ const trainerId=r.trainerId,pending={role:'trainer',trainerId}
+ denied(db,{...editTrainer,trainerId})
+ denied(db,{...holdTrainer,trainerId})
+ denied(db,{type:'qualify',trainerId,module:'pro',until:until()})
+ denied(db,{type:'profile',profile:{...editTrainer.profile,pendingActivation:false}},pending)
+ denied(db,{type:'stage',stage:{...db.stages[0],id:undefined,status:'draft'}},pending)
+ const t=db.trainers.at(-1)
+ Object.assign(t,{...editTrainer.profile,visible:true,qualifications:{m1:until()}})
+ const s={...db.stages[0],trainerId,id:'stage-inattendu'}
+ db.stages.push(s)
+ assert.equal(visibleStage(db,s),false)
+ assert.equal(visibleStage(db,{...s,status:'cancelled'}),false)
+ denied(db,{...person,type:'register',stageId:s.id},guest)
+ for(const actor of [pending,guest,other]){
+  const view=snapshot(db,actor)
+  assert(!view.stages.some(q=>q.id===s.id))
+  assert(!view.trainers.some(q=>q.id===t.id))
+ }
+})
+test('une activation définitive conserve la fiche et ne révèle jamais la candidature à son titulaire',()=>{
+ const db=seed(),r=request(db)
+ act(db,{type:'review',id:r.id,decision:'accepted'},admin)
+ const t=db.trainers.at(-1),owner={role:'trainer',trainerId:t.id}
+ Object.assign(r,{accountStatus:'linked'})
+ delete t.pendingActivation
+ for(const decision of ['reviewing','processed','declined','pending']){
+  denied(db,{type:'review',id:r.id,decision})
+ }
+ denied(db,{type:'process',id:r.id})
+ act(db,{type:'review',id:r.id,decision:'accepted',note:'Rattachement vérifié'},admin)
+ assert.equal(r.accountStatus,'linked')
+ assert.equal(r.trainerId,t.id)
+ assert.equal(db.trainers.at(-1),t)
+ act(db,{type:'profile',profile:editTrainer.profile},owner)
+ act(db,{type:'qualify',trainerId:t.id,module:'m1',until:until()},admin)
+ const renewal=act(db,{type:'request',request:{type:'renewal'}},owner)
+ const mine=snapshot(db,owner)
+ assert.deepEqual(mine.requests.map(q=>q.id),[renewal.id])
+ assert.ok(!JSON.stringify(mine).includes('Rattachement vérifié'))
 })

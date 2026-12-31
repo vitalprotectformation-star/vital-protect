@@ -207,3 +207,8 @@ body:has(.ad-shell) .demo,.ad-bar,.ad-shell{width:min(94%,1460px);margin-inline:
  .ad-toolbar .btn{width:100%}
  .ad-badge{max-width:86px}
 }
+.ad-invitation{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:12px;padding:18px;border:1px solid #cfe1f8;background:#f3f8ff;border-radius:14px;font-size:14px}
+.ad-invitation .field{width:100%;min-width:0}
+.ad-invitation input{min-width:0;width:100%;text-overflow:ellipsis}
+.ad-invitation small:empty{display:none}
+.ad-sheet p,.ad-invitation{overflow-wrap:anywhere}

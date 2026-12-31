@@ -14,13 +14,13 @@ export function addYears(date,years){
  return d.toISOString().slice(0,10)
 }
 const hasModule=m=>MODULES.some(v=>v.id===m)
-export const eligible=(t,m,date=today())=>!!t&&hasModule(m)&&!!t.qualifications?.[m]&&t.qualifications[m]>=date
+export const eligible=(t,m,date=today())=>!!t&&!t.pendingActivation&&hasModule(m)&&!!t.qualifications?.[m]&&t.qualifications[m]>=date
 export const upcoming=s=>s.date>today()||(s.date===today()&&s.time>clock())
 export const remaining=(db,s)=>s.status==='full'||s.status==='cancelled'?0:Math.max(0,s.remaining??s.capacity-db.registrations.filter(r=>r.stageId===s.id&&r.status==='confirmed').length)
 export function visibleStage(db,s){
  if(!s||s.onHold||!['published','full','cancelled'].includes(s.status))return false
  const trainer=db.trainers.find(t=>t.id===s.trainerId)
- return !!trainer&&!trainer.onHold&&(s.status==='cancelled'||eligible(trainer,s.module,s.date))
+ return !!trainer&&!trainer.pendingActivation&&!trainer.onHold&&(s.status==='cancelled'||eligible(trainer,s.module,s.date))
 }
 function must(condition,err){if(!condition)throw new Error(err)}
 function clean(v,max=100,min=0,label='Champ'){
@@ -47,25 +47,27 @@ const pick=(item,fields)=>Object.fromEntries(fields.filter(key=>Object.hasOwn(it
 const stageFields=['id','trainerId','module','city','zip','address','date','time','price','capacity','notes','status']
 const trainerFields=['id','name','city','zip','email','phone','bio','photo','visible','lat','lng','qualifications']
 const contactFields=['id','name','email','phone','createdAt','status']
+const withoutInvite=({inviteHash,inviteAttemptAt,...fields})=>fields
 export function snapshot(db,actor){
  if(actor.role==='admin')return {
-  trainers:db.trainers,stages:db.stages.map(s=>({...s,remaining:remaining(db,s)})),
-  registrations:db.registrations,requests:db.requests
+  trainers:db.trainers.map(withoutInvite),stages:db.stages.map(s=>({...withoutInvite(s),remaining:remaining(db,s)})),
+  registrations:db.registrations.map(withoutInvite),requests:db.requests.map(withoutInvite)
  }
- const owns=id=>actor.role==='trainer'&&!!id&&actor.trainerId===id
+ const self=actor.role==='trainer'&&db.trainers.find(t=>t.id===actor.trainerId&&!t.pendingActivation)
+ const owns=id=>!!self&&self.id===id
  const owned=new Set(db.stages.filter(s=>owns(s.trainerId)).map(s=>s.id))
  const stages=db.stages.filter(s=>owned.has(s.id)||visibleStage(db,s)).map(s=>({
   ...pick(s,stageFields),remaining:remaining(db,s),...(owned.has(s.id)?{onHold:!!s.onHold}:{})
  }))
  const directory=t=>!t.onHold&&t.visible&&MODULES.some(m=>eligible(t,m.id))
- const trainers=db.trainers.filter(t=>owns(t.id)||directory(t)||stages.some(s=>s.trainerId===t.id)).map(t=>{
+ const trainers=db.trainers.filter(t=>!t.pendingActivation&&(owns(t.id)||directory(t)||stages.some(s=>s.trainerId===t.id))).map(t=>{
   if(owns(t.id))return {...pick(t,trainerFields),onHold:!!t.onHold}
   const qualifications=Object.fromEntries(Object.entries(t.qualifications||{}).filter(([m])=>eligible(t,m)))
   if(!directory(t))return {...pick(t,['id','name','email','phone']),visible:false,qualifications,photo:''}
   return {...pick(t,trainerFields),qualifications}
  })
  const registrations=db.registrations.filter(r=>owned.has(r.stageId)).map(r=>pick(r,[...contactFields,'stageId']))
- const requests=db.requests.filter(r=>owns(r.trainerId)).map(r=>pick(r,[
+ const requests=db.requests.filter(r=>r.type==='renewal'&&owns(r.trainerId)).map(r=>pick(r,[
   ...contactFields,'type','trainerId','city','modules','message','renewedAt','until'
  ]))
  return {trainers,stages,registrations,requests}
@@ -80,6 +82,50 @@ function checkExpected(expected,current){
 const decisions={
  pending:'Demande en attente',reviewing:'Examen en cours',accepted:'Candidature retenue',
  declined:'Demande refusée',processed:'Demande traitée'
+}
+// Le rattachement Auth est distinct. Ne jamais identifier un compte à partir
+// de l'adresse publique du profil, librement modifiable par le formateur.
+function pendingProfile(r,id){
+ return {
+  id,name:r.name,city:(r.city??'').slice(0,90),zip:'',lat:null,lng:null,email:'',phone:'',
+  bio:'',photo:'',visible:false,qualifications:{},pendingActivation:true
+ }
+}
+function updateApplication(db,r,decision){
+ if(r.accountStatus==='linked'){
+  must(decision==='accepted','Ce compte est déjà rattaché. Gérez la publication depuis sa fiche.')
+  return
+ }
+ if(r.accountStatus==='waiting'){
+  const index=db.trainers.findIndex(t=>t.id===r.trainerId)
+  const trainer=db.trainers[index]
+  must(trainer?.pendingActivation===true,'Ce compte a changé. Vérifiez le rattachement avant de continuer.')
+  if(decision==='accepted')return
+  // Seul le brouillon vierge créé par cette candidature peut être retiré.
+  const initial=pendingProfile(r,r.trainerId)
+  const unchanged=Object.keys(trainer).length===Object.keys(initial).length&&
+   Object.keys(initial).every(key=>key==='qualifications'
+    ?trainer.qualifications&&Object.keys(trainer.qualifications).length===0
+    :trainer[key]===initial[key])
+  must(unchanged&&!db.stages.some(s=>s.trainerId===r.trainerId)&&
+   !db.requests.some(q=>q.id!==r.id&&q.trainerId===r.trainerId),
+   'Cette fiche contient déjà des données. Vérifiez le dossier avant de modifier la décision.')
+  db.trainers.splice(index,1)
+  delete r.trainerId
+  delete r.accountStatus
+  delete r.inviteHash
+  delete r.inviteAttemptAt
+  delete r.inviteExpiresAt
+  return
+ }
+ must(!r.trainerId&&!r.accountStatus,'Rattachement non reconnu. Vérifiez le dossier avant de continuer.')
+ if(decision!=='accepted')return
+ const email=r.email.trim().toLowerCase()
+ must(!db.requests.some(q=>q.id!==r.id&&q.type==='training'&&q.accountStatus==='waiting'&&
+  q.email.trim().toLowerCase()===email),'Une autre candidature attend déjà son activation pour cette adresse.')
+ const trainer=pendingProfile(r,uid())
+ db.trainers.push(trainer)
+ Object.assign(r,{trainerId:trainer.id,accountStatus:'waiting'})
 }
 function review(db,r,a,at){
  const current=r.decision??r.status
@@ -100,6 +146,7 @@ function review(db,r,a,at){
  const action=decision==='pending'&&r.status==='processed'?'Demande rouverte':decisions[decision]
  // Une deuxième modification du même dossier peut tomber dans la même milliseconde.
  if(r.updatedAt&&at<=r.updatedAt)at=new Date(Date.parse(r.updatedAt)+1).toISOString()
+ if(r.type==='training')updateApplication(db,r,decision)
  Object.assign(r,{status:pending?'pending':'processed',decision,adminNote:note,updatedAt:at})
  log(r,at,changed?(current===decision?'Note interne modifiée':action+' · Note interne modifiée'):action)
  return {id:r.id}
@@ -107,12 +154,12 @@ function review(db,r,a,at){
 export function act(db,a,actor){
  must(a&&typeof a==='object','Action manquante.')
  const admin=actor.role==='admin'
- const t=actor.role==='trainer'&&db.trainers.find(t=>t.id===actor.trainerId)
+ const t=actor.role==='trainer'&&db.trainers.find(t=>t.id===actor.trainerId&&!t.pendingActivation)
  const createdAt=new Date().toISOString()
  switch(a.type){
  case 'editTrainer':{
   const target=db.trainers.find(q=>q.id===a.trainerId)
-  must(admin&&target&&a.profile,'Profil non modifiable.')
+  must(admin&&target&&!target.pendingActivation&&a.profile,'Profil non modifiable.')
   const details={...contact(a.profile),...place(a.profile)}
   // Les coordonnées de la commune précédente ne doivent pas rester sur la carte.
   if(details.city!==target.city||details.zip!==target.zip)Object.assign(details,{lat:null,lng:null})
@@ -124,7 +171,7 @@ export function act(db,a,actor){
  case 'holdStage':{
   const trainer=a.type==='holdTrainer'
   const target=trainer?db.trainers.find(q=>q.id===a.trainerId):db.stages.find(q=>q.id===a.id)
-  must(admin&&target&&typeof a.hold==='boolean','Publication non modifiable.')
+  must(admin&&target&&!target.pendingActivation&&typeof a.hold==='boolean','Publication non modifiable.')
   checkExpected(a.expected,!!target.onHold)
   must(a.hold!==!!target.onHold,'Cette décision est déjà appliquée.')
   must(!a.hold||typeof a.reason==='string','Précisez le motif de suspension.')
@@ -214,7 +261,7 @@ export function act(db,a,actor){
  case 'renew':{
   const r=db.requests.find(q=>q.id===a.id&&q.type==='renewal'&&q.status==='pending')
   const target=r&&db.trainers.find(t=>t.id===r.trainerId)
-  must(admin&&target,'Demande non accessible ou déjà traitée.')
+  must(admin&&target&&!target.pendingActivation,'Demande non accessible ou déjà traitée.')
   checkExpected(a.expected,r.decision??r.status)
   checkExpected(a.expectedUpdatedAt,r.updatedAt??'')
   must(r.modules.length&&r.modules.every(m=>hasModule(m)&&target.qualifications[m]),'Les habilitations ont changé. Vérifiez le dossier.')
@@ -229,7 +276,7 @@ export function act(db,a,actor){
  }
  case 'qualify':{
   const target=db.trainers.find(q=>q.id===a.trainerId)
-  must(admin&&target&&hasModule(a.module)&&(a.until===''||a.until===addYears(today(),PRICES.years)),'Habilitation non modifiable.')
+  must(admin&&target&&!target.pendingActivation&&hasModule(a.module)&&(a.until===''||a.until===addYears(today(),PRICES.years)),'Habilitation non modifiable.')
   checkExpected(a.expected,target.qualifications[a.module]??'')
   if(a.until)target.qualifications[a.module]=a.until;else delete target.qualifications[a.module]
   const name=MODULES.find(m=>m.id===a.module).short

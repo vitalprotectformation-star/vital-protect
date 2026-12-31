@@ -4,23 +4,38 @@
 
 La branche `v2-reseau-independant` du projet Vercel Vital Protect est la seule cible connectée. Le serveur vérifie le projet, la branche, le type de déploiement, le nom d’hôte Vercel et la référence Supabase. L’accès Vercel reste protégé. Le build refuse une configuration incomplète sur cette branche et toute cible de production. Le développement local sans variables utilise exclusivement des exemples dans le navigateur.
 
-Dans Vercel, `VP_V2_ENABLED=1` et `VP_V2_SUPABASE_PUBLISHABLE_KEY` sont limités à la prévisualisation de la branche. Les variables serveur existantes `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` fournissent l’accès aux trois fonctions V2. La clé de service donne des droits étendus au serveur. Aucune clé ne doit entrer dans un fichier du dépôt, un journal ou le répertoire statique. Seul le booléen de mode est remplacé dans la copie construite du client.
+Dans Vercel, `VP_V2_ENABLED=1` et `VP_V2_SUPABASE_PUBLISHABLE_KEY` sont limités à la prévisualisation de la branche. Les variables serveur existantes `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` fournissent l’accès aux six fonctions V2. La clé de service donne des droits étendus au serveur. Aucune clé ne doit entrer dans un fichier du dépôt, un journal ou le répertoire statique. Seul le booléen de mode est remplacé dans la copie construite du client.
 
 ## Base
 
 Le script `v2/server/pilote.sql` installe une seule fois les objets du pilote. Il est transactionnel, refuse toute collision et exige un unique administrateur historique confirmé, actif dans Auth. Le script alternatif `001_reseau.sql` est une ancienne variante pour base vierge sans rattachement web. Ne pas exécuter les deux sur la même base.
 
-Le pilote lit les identités Auth existantes. L’authentification peut mettre à jour les sessions et le dernier accès de l’utilisateur. Les tables métier V1 restent indépendantes. Les deux tables privées V2 sont protégées par RLS, sans accès direct des utilisateurs. La liaison avec Auth utilise l’identifiant unique du compte. Aucun rôle n’est déduit d’une candidature ou des métadonnées éditables du compte. La suppression d’un utilisateur Auth ne supprime pas automatiquement sa fiche V2.
+Après le socle, appliquer une seule fois `v2/server/activation.sql`. Cette extension ajoute trois points d’entrée au pilote et deux fonctions privées. Aucun déclencheur ni changement de schéma sur les données historiques.
 
-Seul le serveur appelle les trois fonctions publiques, exécutées avec les droits de l’appelant.
+Le pilote partage les identités Auth avec le site existant. L’acceptation d’une candidature écrit exclusivement dans la V2. Une nouvelle inscription initiée par le candidat crée une identité dans Auth. L’authentification peut mettre à jour les sessions et le dernier accès de l’utilisateur. Les tables métier V1 restent indépendantes. Les deux tables privées V2 sont protégées par RLS, sans accès direct des utilisateurs. La liaison avec Auth utilise l’identifiant unique du compte. Aucun rôle n’est déduit d’une candidature ou des métadonnées éditables du compte. La suppression d’un utilisateur Auth ne supprime pas automatiquement sa fiche V2.
+
+Seul le serveur appelle les six fonctions publiques, exécutées avec les droits de l’appelant.
 
 | Fonction | Effet |
 | --- | --- |
 | `vp_v2_read` | Détermine le rôle et renvoie le document au serveur pour filtrage. |
 | `vp_v2_compare_swap` | Vérifie de nouveau le rôle, puis enregistre si la révision lue correspond. |
 | `vp_v2_link_trainer` | Vérifie l’administrateur actif et rattache un seul compte confirmé, non banni, non supprimé, non anonyme. Crée la fiche privée sans habilitation dans la même transaction. |
+| `vp_v2_accept_trainer` | Contrôle l’administrateur actif, la révision, l’adresse de la candidature et la fiche vierge. Rattache une identité confirmée ou réserve la fiche. |
+| `vp_v2_signup_status` | Vérifie l’empreinte du lien, son échéance et l’adresse du dossier, puis réserve la tentative pendant 90 secondes en l’absence de compte. |
+| `vp_v2_activate_trainer` | À la connexion, retrouve par son identifiant l’identité confirmée dans Auth et rattache la fiche réservée pour cette adresse. |
+
+Les fonctions privées de rattachement ont un chemin de recherche vide et un droit d’exécution limité au serveur. Elles n’écrivent jamais dans Auth.
 
 Un double rattachement n’ajoute aucune fiche. Après un conflit d’écriture, le serveur relit le document et rejoue les contrôles métier. Cela évite de vendre deux fois la dernière place. Une réponse incertaine après une coupure réseau n’entraîne aucune nouvelle écriture automatique.
+
+## Inscription sur invitation
+
+L’API génère 32 octets aléatoires et conserve dans le document uniquement leur empreinte SHA-256, l’échéance et, après une tentative d’inscription, sa date. Le lien affiché à l’administrateur contient le secret dans le fragment. L’application le retire de la barre d’adresse dès l’ouverture. Seul un envoi de formulaire explicite soumet le secret au serveur. L’adresse de connexion doit correspondre à la candidature. Les coordonnées professionnelles, modifiables, ne servent jamais à identifier le compte. Ni la candidature initiale ni les notes internes ne figurent dans les réponses des formateurs.
+
+La durée de sept jours s’applique à l’inscription par lien. Un renouvellement remplace l’empreinte. Une identité déjà confirmée est rattachée sans nouveau mot de passe. Une identité non confirmée conserve son mot de passe et doit terminer la confirmation d’origine. La connexion avec une identité confirmée permet de rattacher un dossier accepté même après expiration du lien. Pour retirer l’accord avant rattachement, rouvrir ou refuser le dossier. Cela invalide l’invitation et retire la fiche vierge, sans supprimer d’identité Auth.
+
+Le serveur soumet l’inscription à Supabase Auth avec la clé publiable. Il demande une redirection vers la prévisualisation stable, avec `/?confirmation=1`. Une connexion explicite est requise. Aucune session issue du lien ou de l’inscription n’est reprise par le pilote. Les réglages de confirmation, de messagerie SMTP et de redirection sont partagés avec le site existant et restent inchangés. Tester la réception sur une adresse autorisée et vérifier la redirection avant toute diffusion. Une personne sans accès Vercel ne peut pas ouvrir le pilote protégé. Les mots de passe et les liens ne doivent jamais être consignés.
 
 ## Navigateur et droits
 
@@ -36,6 +51,6 @@ Les échéances suivent le calendrier de Paris. Les alertes sont affichées dans
 
 Lancer `npm test`. Vérifier ensuite le build privé et la réponse visiteur de l’API, les droits avec un compte habilité et l’absence de données privées côté visiteur. Utiliser uniquement des identités fictives dans les simulations.
 
-Le document JSON partagé avec verrouillage de révision convient au petit volume du pilote. Avant une ouverture nationale, prévoir la séparation des données métier en tables paginées, un stockage privé des photos, une politique d’archivage, le parcours d’invitation, la protection des formulaires publics et une revue de la gestion des sessions. Revoir la reprise des anciens dossiers, réservations, consentements et habilitations. Valider les mentions, les contenus et les conditions des formations. Les stages des indépendants se règlent directement auprès de l’organisateur.
+Le document JSON partagé avec verrouillage de révision convient au petit volume du pilote. Avant une ouverture nationale, prévoir la séparation des données métier en tables paginées, un stockage privé des photos, une politique d’archivage, la distribution des invitations, la protection des formulaires publics et une revue de la gestion des sessions. Revoir la reprise des anciens dossiers, réservations, consentements et habilitations. Valider les mentions, les contenus et les conditions des formations. Les stages des indépendants se règlent directement auprès de l’organisateur.
 
-Pour retirer le pilote, restreindre le déploiement dans Vercel et retirer les variables de branche avant de reconstruire. Les variables modifiées ne désactivent pas les déploiements antérieurs. Si une coupure immédiate est requise, révoquer dans une transaction dédiée les droits d’exécution du rôle serveur sur les trois fonctions V2, en conservant les données. Ne pas supprimer le schéma historique.
+Pour retirer le pilote, restreindre le déploiement dans Vercel et retirer les variables de branche avant de reconstruire. Les variables modifiées ne désactivent pas les déploiements antérieurs. Si une coupure immédiate est requise, révoquer dans une transaction dédiée les droits d’exécution du rôle serveur sur les six fonctions V2, en conservant les données. Ne pas supprimer le schéma historique.

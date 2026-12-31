@@ -6,12 +6,15 @@ Cette branche contient le pilote privé du réseau de formateurs indépendants. 
 
 Ouvrir la prévisualisation protégée Vercel, puis « Mon espace ». Utiliser un compte Vital Protect confirmé et rattaché à la V2. L’administration et l’espace formateur partagent la même entrée. Les demandes, fiches, stages et inscriptions du pilote sont partagés entre les appareils.
 
-1. L’administrateur rattache un formateur à partir de l’adresse de son compte confirmé. La fiche est masquée et les droits d’enseignement sont vides.
-2. Le formateur renseigne ses coordonnées professionnelles. Il choisit si sa fiche apparaît dans l’annuaire. Un stage publié affiche toujours ses coordonnées de contact.
-3. L’administrateur valide les modules évalués pour deux ans. Le formateur peut publier une date couverte par son habilitation ou conserver un brouillon.
-4. Le formateur suit les inscriptions et les désistements. Les alertes à 60 et 30 jours apparaissent dans son espace. Il peut demander un recyclage unique pour ses modules. L’administrateur confirme l’évaluation avant le renouvellement groupé.
+1. Dans **Demandes**, ouvrir une candidature et choisir **Retenir la candidature**. Confirmer l’adresse. Une nouvelle fiche reste privée et sans habilitation. Si un compte confirmé existe déjà, il est rattaché immédiatement. Une fiche existante et ses habilitations sont conservées.
+2. Pour une nouvelle identité, copier le lien affiché et le remettre au candidat à l’adresse de sa candidature. Le candidat doit aussi avoir accès à la prévisualisation Vercel. Il choisit son mot de passe, confirme son adresse si demandé puis revient dans **Mon espace** pour se connecter.
+3. Le formateur renseigne ses coordonnées professionnelles. Il choisit si sa fiche apparaît dans l’annuaire. Un stage publié affiche toujours ses coordonnées de contact.
+4. L’administrateur valide les modules évalués pour deux ans. Le formateur peut publier une date couverte par son habilitation ou conserver un brouillon.
+5. Le formateur suit les inscriptions et les désistements. Les alertes à 60 et 30 jours apparaissent dans son espace. Il peut demander un recyclage unique pour ses modules. L’administrateur confirme l’évaluation avant le renouvellement groupé.
 
-Le pilote ne crée pas de compte Auth et n’envoie ni invitation ni courriel de rappel. Aucune transaction de paiement n’est déclenchée. L’agenda et l’annuaire sont initialement vides. Les fiches historiques restent dans le site précédent.
+Le lien d’inscription est valable sept jours et ne s’affiche qu’à sa création. Dans **Formateurs**, filtrer les profils **À activer** pour remplacer un lien perdu. L’ancien lien cesse de fonctionner. Avant rattachement, rouvrir ou refuser la candidature annule le lien et retire la fiche vierge. Une fois le compte rattaché, une suspension des publications reste possible.
+
+Le pilote ne distribue pas les invitations et ne programme aucune relance. À la demande du candidat, l’inscription peut déclencher le courriel de confirmation de Supabase Auth. Le mot de passe d’un compte existant reste inchangé. Aucune transaction de paiement n’est déclenchée. L’agenda et l’annuaire sont initialement vides. Les fiches historiques restent dans le site précédent.
 
 ## Démonstration locale
 
@@ -21,7 +24,7 @@ Avec Node 22 ou 24, exécuter les commandes suivantes sans variables de déploie
     npm run build
     python3 -m http.server 8200 --directory dist
 
-« Tester les rôles » apparaît uniquement en démonstration. Les données fictives restent dans le navigateur. Les essais locaux ne sont pas importés dans le pilote.
+« Tester les rôles » apparaît uniquement en démonstration. Les données fictives restent dans le navigateur. Les essais locaux ne sont pas importés dans le pilote. Pour une candidature fictive, **Simuler la première connexion** ouvre son profil sans créer d’identité Auth.
 
 ## Exploitation
 

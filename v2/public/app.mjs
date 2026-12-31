@@ -1,3 +1,4 @@
+import {activation} from './activation.mjs'
 import {admin} from './admin.mjs'
 import {downloadEvent} from './calendrier.mjs'
 import {home,method,enterprise,contactPage,programme,gallery,titles} from './vitrine.mjs'
@@ -162,15 +163,14 @@ function submit(d,fn){
  }
 }
 function demoDialog(){
- const d=modal('Tester le réseau',`<p>Les exemples et vos essais restent dans ce navigateur. Utilisez des données fictives. Aucun message ni paiement ne sera envoyé. Les nouvelles fiches de test restent locales.</p><div class="stack"><label class="field">Profil de démonstration<select>${state.trainers.map(t=>`<option value="${esc(t.id)}" ${t.id===selected?'selected':''}>${esc(t.name)} · ${esc(t.city)}</option>`).join('')}</select></label><button class="btn" id="switch">Ouvrir mon espace formateur</button>${btn('stages','Consulter le site public','secondary')}${btn('admin','Ouvrir l’administration','secondary')}<button class="btn text" data-cmd="reset">Réinitialiser mes essais</button></div>`)
+ const d=modal('Tester le réseau',`<p>Les exemples et vos essais restent dans ce navigateur. Utilisez des données fictives. Aucun message ni paiement ne sera envoyé. Les nouvelles fiches de test restent locales.</p><div class="stack"><label class="field">Profil de démonstration<select>${state.trainers.filter(t=>!t.pendingActivation).map(t=>`<option value="${esc(t.id)}" ${t.id===selected?'selected':''}>${esc(t.name)} · ${esc(t.city)}</option>`).join('')}</select></label><button class="btn" id="switch">Ouvrir mon espace formateur</button>${btn('stages','Consulter le site public','secondary')}${btn('admin','Ouvrir l’administration','secondary')}<button class="btn text" data-cmd="reset">Réinitialiser mes essais</button></div>`)
  d.querySelector('#switch').onclick=()=>{choose(d.querySelector('select').value);closeModal();if(location.hash==='#/espace')render();else location.hash='/espace'}
  d.querySelectorAll('a').forEach(l=>l.onclick=closeModal)
 }
-function linkTrainer(id){
- const q=state.requests.find(r=>r.id===id&&r.type==='training')
+function linkTrainer(){
  const d=modal(demo?'Ajouter un formateur':'Rattacher un formateur',`<p>${demo?'Créez un profil fictif pour essayer le parcours. Utilisez ensuite « Tester les rôles » pour ouvrir son espace.':'Vérifiez l’identité du formateur et l’adresse de son compte Vital Protect confirmé. Il pourra compléter sa fiche et préparer des stages. Vous validerez chaque module séparément.'}</p>
- <form class="stack"><label class="field">Nom et prénom<input name="name" required minlength="2" maxlength="100" value="${esc(q?.name)}" autocomplete="off"></label>
- <label class="field">Adresse e-mail du compte<input name="email" type="email" required maxlength="180" value="${esc(q?.email)}" autocomplete="off"></label>
+ <form class="stack"><label class="field">Nom et prénom<input name="name" required minlength="2" maxlength="100" autocomplete="off"></label>
+ <label class="field">Adresse e-mail du compte<input name="email" type="email" required maxlength="180" autocomplete="off"></label>
  <p class="notice">La fiche sera masquée par défaut. Aucun e-mail ne sera envoyé.</p><p class="err" role="alert"></p><button class="btn">${demo?'Créer la fiche':'Confirmer le rattachement'}</button></form>`)
  submit(d,async data=>{await run({type:demo?'demoTrainer':'linkTrainer',...data});closeModal();await render();toast('Formateur rattaché. Vous pouvez gérer ses habilitations.')})
 }
@@ -198,7 +198,7 @@ function qualify(id,initial){
  submit(d,async data=>{await run({type:'qualify',trainerId:id,module:data.module,expected:t.qualifications[data.module]||'',until:data.choice==='yes'?addYears(today(),PRICES.years):''});closeModal();await render();toast('Habilitation mise à jour.')})
 }
 function login(){
- root.innerHTML=`<div class="wrap section"><div class="card login"><h2>Accès au réseau</h2><p>Utilisez les identifiants de votre compte Vital Protect rattaché au réseau.</p><form class="stack"><label class="field">Adresse e-mail<input name="email" type="email" required autocomplete="username"></label><label class="field">Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><p role="alert" class="err"></p><button class="btn">Se connecter</button></form></div></div>`
+ root.innerHTML=`<div class="wrap section"><div class="card login"><h2>Accès au réseau</h2><p>Utilisez votre compte Vital Protect. Si vous avez reçu une invitation, ouvrez d’abord le lien et confirmez votre adresse si nécessaire.</p><form class="stack"><label class="field">Adresse e-mail<input name="email" type="email" required autocomplete="username"></label><label class="field">Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><p role="alert" class="err"></p><button class="btn">Se connecter</button></form></div></div>`
  submit(root,async data=>{await run({type:'login',...data});location.hash=actor.role==='admin'?'/admin':'/espace';await render()})
 }
 function missing(){return `<div class="wrap section">${pageTitle('Vital Protect','Fiche indisponible','Cette fiche est introuvable ou n’est plus ouverte au public.')}${btn('stages','Voir les stages')}</div>`}
@@ -222,7 +222,7 @@ document.addEventListener('click',async e=>{
    try{await run({type:'logout'});location.hash='/';await render()}
    catch(err){if(!err.sessionExpired){root.innerHTML='<div class="wrap section">Déconnexion non confirmée. <button class="btn" data-cmd="logout">Réessayer</button></div>'}}
   }
-  if(cmd==='linkTrainer'&&actor.role==='admin')linkTrainer(id)
+  if(cmd==='linkTrainer'&&!id&&actor.role==='admin')linkTrainer()
   if(cmd==='renew'&&actor.role==='admin')renew(id)
   if(cmd==='qualify'&&actor.role==='admin')qualify(id,el.dataset.module)
   if(cmd==='reset'&&demo)modal('Réinitialiser les essais ?',`<p>Les changements locaux seront remplacés par les exemples de départ.</p><button class="btn" data-cmd="reset-ok">Réinitialiser les essais</button>`)
@@ -230,14 +230,28 @@ document.addEventListener('click',async e=>{
  }catch(err){toast(err.message)}
 })
 let seq=0
+// Une confirmation Auth ne crée pas de session locale. Le pilote demande
+// une connexion explicite, sans conserver de jeton dans le navigateur.
+if(!demo&&new URLSearchParams(location.search).has('confirmation')){
+ history.replaceState(null,'','/#/espace')
+}
 async function render(){
  const n=++seq, route=routes(), [page,id]=route
+ if(page==='activation'&&id)history.replaceState(null,'','#/activation')
  try{
   await refresh(page);if(n!==seq)return
   header(page);root.replaceChildren();root.onclick=null
   document.title=(nav.find(x=>x[0]===page)?.[1]||headings[page]||'Réseau')+' · Vital Protect'
   if(!demo&&['admin','espace'].includes(page)&&actor.role==='guest')return login()
   if(!demo&&['admin','espace'].includes(page)&&((actor.role==='admin')!==(page==='admin'))){location.hash=actor.role==='admin'?'/admin':'/espace';return}
+  if(page==='activation'){
+   document.title='Activer mon espace · Vital Protect'
+   if(demo||actor.role!=='guest'){
+    root.innerHTML='<div class="wrap section"><div class="card login"><h2>Activation d’un compte</h2><p>'+ (demo?'Utilisez le bouton de simulation sur la fiche du candidat.':'Une session est ouverte. Déconnectez-vous puis rouvrez le lien reçu.')+'</p></div></div>'
+    return
+   }
+   return activation(root,{run,token:id})
+  }
   switch(page){
    case '':{const dates=upcomingStages().slice(0,3);root.innerHTML=home(dates.length?cards(dates):'');gallery(root);break}
    case 'stages':agenda(route);break

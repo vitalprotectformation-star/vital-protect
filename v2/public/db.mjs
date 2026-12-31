@@ -28,9 +28,10 @@ async function remote(action){
    throw Object.assign(new Error('Session terminée.'),{sessionExpired:true})
   }
  }
+ if(action?.type==='activate'&&res.ok&&data.activation)return {activation:data.activation}
  if(!res.ok||!data.state||!data.actor)throw new Error(data.error||'Le service est momentanément indisponible.')
  if(action?.type==='login'||action?.type==='logout')sessionVersion++
- actor=data.actor;state=data.state;return {id:data.id}
+ actor=data.actor;state=data.state;return {id:data.id,invitation:data.invitation}
 }
 export function choose(id){if(!demo)return;selected=id;try{sessionStorage.setItem('vp-trainer',id)}catch{}}
 export async function refresh(page){
@@ -50,7 +51,20 @@ export async function run(action){
    const id=crypto.randomUUID()
    db.trainers.push({id,name,email,city:'',zip:'',lat:null,lng:null,phone:'',bio:'',photo:'',visible:false,qualifications:{}})
    result={id}
-  }else result=act(db,action,actor)
+  }else if(action.type==='demoActivate'&&actor.role==='admin'){
+   const q=db.requests.find(r=>r.id===action.id&&r.type==='training'&&r.accountStatus==='waiting')
+   const t=q&&db.trainers.find(t=>t.id===q.trainerId&&t.pendingActivation)
+   if(!t)throw Error('Actualisez cette candidature.')
+   delete t.pendingActivation
+   q.accountStatus='linked';q.updatedAt=new Date().toISOString()
+   q.history=[...(q.history||[]).slice(-49),{at:q.updatedAt,label:'Activation de démonstration'}]
+   choose(t.id)
+   result={id:q.id}
+  }else{
+   const fresh=action.type==='review'&&action.decision==='accepted'&&db.requests.find(r=>r.id===action.id&&!r.accountStatus)
+   result=act(db,action,actor)
+   if(fresh)result.invitation={demo:true,email:fresh.email}
+  }
   if(local)localStorage.setItem(key,JSON.stringify(db));else volatileDB=db
   state=snapshot(db,actor);return result
  }

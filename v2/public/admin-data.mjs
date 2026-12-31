@@ -11,7 +11,7 @@ export const shortDay=d=>d?new Date(d+'T12:00Z').toLocaleDateString('fr-FR',{tim
 export const localTime=d=>d?new Date(d).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):''
 export const coverage={expired:'Expirée',urgent:'Sous 30 jours',soon:'31 à 60 jours',valid:'Valide'}
 export const publication={published:'Ouvert',full:'Complet',held:'Suspendu',invalid:'Non couvert',draft:'Brouillon',past:'Passé',cancelled:'Annulé'}
-export const profileState={active:'Dans l’annuaire',hidden:'Fiche masquée',incomplete:'À compléter',unqualified:'Sans habilitation active',held:'Suspendu'}
+export const profileState={waiting:'À activer',active:'Dans l’annuaire',hidden:'Fiche masquée',incomplete:'À compléter',unqualified:'Sans habilitation active',held:'Suspendu'}
 export function period(until,day=today()){
  const days=Math.round((Date.parse(until)-Date.parse(day))/86400000)
  const key=days<0?'expired':days<=30?'urgent':days<=60?'soon':'valid'
@@ -40,7 +40,7 @@ export function registry(db){
  const blocked=events.filter(row=>['held','invalid'].includes(row.status))
  const members=[...people.values()].sort((a,b)=>a.name.localeCompare(b.name,'fr')).map(t=>{
   const active=MODULES.filter(m=>eligible(t,m.id,day))
-  const status=t.onHold?'held':!(t.city&&t.zip&&t.email)?'incomplete':!active.length?'unqualified':t.visible?'active':'hidden'
+  const status=t.pendingActivation?'waiting':t.onHold?'held':!(t.city&&t.zip&&t.email)?'incomplete':!active.length?'unqualified':t.visible?'active':'hidden'
   return {t,active,status,stages:agenda.filter(e=>e.t===t).length}
  })
  const qualifications=members.flatMap(({t})=>MODULES.filter(m=>t.qualifications[m.id]).map(m=>{

@@ -226,3 +226,13 @@ dialog{padding:16px;border-radius:14px}.top-pop h2{font-size:21px}
 .admin-card{width:100%}
 #members,#events{scroll-margin-top:94px}
 .login>p{margin-bottom:20px}
+.vp-activate{max-width:510px;margin:auto;padding:clamp(20px,3vw,34px);overflow-wrap:anywhere}
+.vp-activate h1{font-size:clamp(26px,3vw,35px);letter-spacing:-.043em;outline:none}
+.vp-activate>p:not(.notice){font-size:15px;line-height:1.55;color:var(--muted)}
+.vp-activate form{margin-top:5px}
+.vp-activate .field small{font-weight:400}
+.vp-activate .field [aria-invalid=true]{border-color:#a12727}
+.vp-activate .err{font-size:14px}
+.vp-activate .vp-act-return{text-align:center;border-top:1px solid var(--line);padding-top:17px}
+.vp-act-return a{display:inline-block;font-weight:700;color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+.vp-act-icon{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--pale);color:var(--blue)}
