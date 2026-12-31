@@ -42,7 +42,15 @@ export async function refresh(page){
 export async function run(action){
  if(!demo)return remote(action)
  const apply=()=>{
-  const db=structuredClone(read()),result=act(db,action,actor)
+  const db=structuredClone(read())
+  let result
+  if(action.type==='demoTrainer'&&actor.role==='admin'){
+   const name=action.name.trim(),email=action.email.toLowerCase().trim()
+   if(name.length<2||db.trainers.some(t=>t.email.toLowerCase()===email))throw Error('Indiquez un nom et une adresse fictive distincte.')
+   const id=crypto.randomUUID()
+   db.trainers.push({id,name,email,city:'',zip:'',lat:null,lng:null,phone:'',bio:'',photo:'',visible:false,qualifications:{}})
+   result={id}
+  }else result=act(db,action,actor)
   if(local)localStorage.setItem(key,JSON.stringify(db));else volatileDB=db
   state=snapshot(db,actor);return result
  }

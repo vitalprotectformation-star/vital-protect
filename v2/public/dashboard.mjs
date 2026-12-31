@@ -56,6 +56,10 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   const active = known.filter(m=>eligible(t,m.id,date));
   const issues = profileIssues(t);
   const complete = !issues.length;
+  const suspended = t.onHold===true;
+  const held = s=>suspended||s?.onHold===true;
+  const listed = complete&&!suspended&&t.visible&&active.length>0;
+  const contactTeam = link('contact','Contacter Vital Protect');
   const deadlines = known.map(m=>({module:m,...deadline(t.qualifications[m.id],date)}))
     .filter(d=>d.days<=60).sort((a,b)=>a.days-b.days);
   const pending = state.requests.find(r=>r.type==='renewal' && r.trainerId===t.id && r.status==='pending');
@@ -65,10 +69,21 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   const old = owned.filter(s=>s.status==='cancelled'||(live(s)&&!upcoming(s))).reverse();
   const roster = id=>state.registrations.filter(r=>r.stageId===id);
   const count = id=>roster(id).filter(r=>r.status==='confirmed').length;
-  const creation = button('stage',icon('plus')+'Créer un stage','','');
+  const creation = button('stage',icon('plus')+(suspended?'Créer un brouillon':'Créer un stage'),'','');
   const lookup = id=>owned.find(s=>s.id===id);
   const heading = (name,side='') => `<div class="d-head"><h2>${h(name)}</h2>${side}</div>`;
   const renewal = pending ? status('Demande envoyée','green') : known.length ? button('renew','Demander un recyclage','','dark small') : link('devenir','Découvrir les formations');
+  function notice(){
+    const n=owned.filter(s=>s.onHold===true&&s.status!=='cancelled'&&(upcoming(s)||s.status==='draft')).length;
+    if(!suspended&&(!n||!['accueil','stages'].includes(page)))return '';
+    const title=suspended?'Publications suspendues':n===1?'Publication suspendue pour un stage':`Publication suspendue pour ${n} stages`;
+    const text=suspended?'Votre fiche et vos stages sont masqués. Les nouvelles inscriptions sont fermées.':
+      n===1?'Le stage signalé dans « Mes stages » est masqué et fermé aux nouvelles inscriptions.':
+        'Les stages signalés dans « Mes stages » sont masqués et fermés aux nouvelles inscriptions.';
+    return `<aside class="d-setup d-hold" aria-labelledby="d-hold-title">
+      <div><h2 id="d-hold-title">${title}</h2><p>${text} Vos brouillons et vos listes d’inscrits restent accessibles.</p></div>
+      ${contactTeam}</aside>`;
+  }
   function setup() {
     if(complete)return '';
     const fields=new Intl.ListFormat('fr').format(issues.map(label=>'« '+label+' »'));
@@ -91,13 +106,15 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   }
   function block(s) {
     const m=currentModule(s.module), n=count(s.id);
-    const isDraft=s.status==='draft', isFuture=upcoming(s), publicPage=visibleStage(state,s);
+    const isDraft=s.status==='draft', isFuture=upcoming(s), publicPage=!held(s)&&visibleStage(state,s);
     const label=isDraft?status('Brouillon'):s.status==='cancelled'?status('Annulé','red'):!isFuture?status('Terminé'):
+      held(s)?'':
       !publicPage?status('Masqué · habilitation à vérifier','red'):
       s.status==='full'||remaining(state,s)<=0?status('Complet'):status('Publié','green');
+    const holdBadge=held(s)&&s.status!=='cancelled'&&(isDraft||isFuture)?status('Publication suspendue','amber'):'';
     return `<article class="d-stage">
       <div class="d-stamp"><b>${h(s.date.slice(-2))}</b>${stageDate(s.date)}<small>${s.date.slice(0,4)}</small></div>
-      <div class="d-stage-info"><div class="row"><h3>${h(s.city)} · ${h(m?.short)}</h3>${label}</div>
+      <div class="d-stage-info"><div class="row"><h3>${h(s.city)} · ${h(m?.short)}</h3>${label}${holdBadge}</div>
       <p>${h(s.time.replace(':',' h '))} · ${m.duration} h · ${money(s.price)} par personne</p>
       <p>${isDraft?h(s.address):`${n} / ${s.capacity} inscrits`}</p></div>
       <div class="row d-tools">
@@ -113,13 +130,13 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
     return `<div class="d-stats">${stats.map(([n,label,url])=>`<a href="#/${url}"><strong>${n}</strong><span>${label}</span>${icon('arrow')}</a>`).join('')}</div>
     ${reminders()}
     <div class="d-columns"><div class="card">${heading('Prochains stages',link(sessions,'Tout voir'))}
-    ${future.slice(0,3).map(block).join('') || empty('Aucun stage publié à venir. Créez une date pour la proposer au réseau.')}
+    ${future.slice(0,3).map(block).join('') || empty(suspended?'Aucun stage à venir. Vous pouvez préparer un brouillon.':'Aucun stage publié à venir. Créez une date pour la proposer au réseau.')}
     ${drafts.length?link(sessions+'/brouillons',`${drafts.length} brouillon${drafts.length>1?'s':''} à reprendre`):''}</div>
     <aside class="card d-stack"><div class="eyebrow">Mon réseau</div><h2>Mon habilitation</h2>
       <p>${deadlines.length?'Consultez les dates de validité et les fiches pédagogiques de vos modules.':firstExpiry?'Prochaine échéance le '+dateFr(firstExpiry)+'.':'Aucune habilitation active pour le moment.'}</p>
       ${link(qualifications,'Modules et recyclage '+icon('arrow'))}
-      <hr><h3>Ma fiche publique</h3><p>${!complete?'Vérifiez vos coordonnées professionnelles avant de partager votre fiche.':t.visible&&active.length?'Les visiteurs peuvent vous retrouver dans l’annuaire.':'Votre fiche n’apparaît pas dans l’annuaire.'}</p>
-      ${complete?(t.visible&&active.length?link('formateur/'+t.id,'Voir ma fiche'):link(profilePath,'Modifier mon profil')):''}
+      <hr><h3>Ma fiche publique</h3><p>${suspended?'Votre fiche reste masquée pendant la suspension.':!complete?'Vérifiez vos coordonnées professionnelles avant de partager votre fiche.':listed?'Les visiteurs peuvent vous retrouver dans l’annuaire.':'Votre fiche n’apparaît pas dans l’annuaire.'}</p>
+      ${complete?(listed?link('formateur/'+t.id,'Voir ma fiche'):link(profilePath,'Modifier mon profil')):''}
     </aside></div>`;
   }
   function stageList(){
@@ -128,15 +145,16 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
     return `<div class="card">${heading('Mes stages')}
       <nav class="d-tabs" aria-label="État des stages">${filters.map(([id,label,arr])=>`<a href="#/${sessions}/${id}" ${id===selected[0]?'aria-current="page"':''}>${label} (${arr.length})</a>`).join('')}</nav>
       ${selected[2].map(block).join('')||empty('Aucun stage dans cette catégorie.')}</div>
-      ${info('Les participants s’inscrivent sur Vital Protect et vous règlent directement. Vous fixez votre tarif et vos modalités. Aucune commission n’est prélevée.')}`;
+      ${suspended?'':info('Les participants s’inscrivent sur Vital Protect et vous règlent directement. Vous fixez votre tarif et vos modalités. Aucune commission n’est prélevée.')}`;
   }
   function attendees(){
     const choices=[...future,...old,...drafts.filter(s=>roster(s.id).length)];
     const s=choices.find(a=>a.id===route[2])||choices[0];
-    if(!s)return `<div class="card">${heading('Inscriptions')}${empty('Publiez un stage pour recevoir vos premières inscriptions.')}${link(sessions+'/brouillons','Mes brouillons')}</div>`;
+    if(!s)return `<div class="card">${heading('Inscriptions')}${empty(suspended?'Aucune inscription enregistrée.':'Publiez un stage pour recevoir vos premières inscriptions.')}${link(sessions+'/brouillons','Mes brouillons')}</div>`;
     const list=roster(s.id).sort((a,b)=>a.status.localeCompare(b.status)||a.name.localeCompare(b.name,'fr'));
-    return `<div class="card d-attendees">${heading('Inscriptions',visibleStage(state,s)?link('stage/'+s.id,'Voir la fiche '+icon('arrow')):'')}
-      <label class="field">Choisir un stage<select id="d-session">${choices.map(a=>`<option value="${h(a.id)}" ${a.id===s.id?'selected':''}>${h([fileDate(a.date),a.time,a.city,currentModule(a.module).short,a.status==='cancelled'?'Annulé':''].filter(Boolean).join(' · '))}</option>`).join('')}</select></label>
+    return `<div class="card d-attendees">${heading('Inscriptions',!held(s)&&visibleStage(state,s)?link('stage/'+s.id,'Voir la fiche '+icon('arrow')):'')}
+      <label class="field">Choisir un stage<select id="d-session">${choices.map(a=>`<option value="${h(a.id)}" ${a.id===s.id?'selected':''}>${h([fileDate(a.date),a.time,a.city,currentModule(a.module).short,a.status==='cancelled'?'Annulé':held(a)?'Publication suspendue':''].filter(Boolean).join(' · '))}</option>`).join('')}</select></label>
+      ${!suspended&&held(s)&&s.status!=='cancelled'?`<aside class="d-setup d-hold"><div><h3>Publication suspendue</h3><p>Ce stage est masqué et fermé aux nouvelles inscriptions. Votre liste d’inscrits est conservée.</p></div>${contactTeam}</aside>`:''}
       <p class="d-summary">${s.status==='cancelled'?'Stage annulé. Prévenez les participants directement.':`<b>${count(s.id)} / ${s.capacity}</b> inscrits · Règlement direct auprès de vous.`}</p>
       ${list.map(r=>`<div class="d-person"><div><h3>${h(r.name)}</h3>
       <div class="row"><a href="mailto:${h(encodeURIComponent(r.email).replace('%40','@'))}">${h(r.email)}</a>
@@ -164,7 +182,7 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       ${renewal}${pending?'<p>Votre demande est en attente de traitement. Vos dates de validité restent inchangées.</p>':''}</aside></div>`;
   }
   function profile(){
-    return `<form class="card d-profile d-stack" id="d-profile">${heading('Mon profil',complete&&t.visible&&active.length?link('formateur/'+t.id,'Voir ma fiche'): '')}
+    return `<form class="card d-profile d-stack" id="d-profile">${heading('Mon profil',listed?link('formateur/'+t.id,'Voir ma fiche'): '')}
       <div class="row"><div id="d-photo">${av(t.photo,t.name)}</div>
       <label class="field">Photo du profil<input type="file" accept="image/jpeg,image/png,image/webp" id="d-file"></label>${button('clear','Retirer la photo')}</div>
       <div class="form-grid">${field('name','Nom public',t.name,'required maxlength="80"')}${field('email','E-mail professionnel',t.email,'type="email" required maxlength="160"')}
@@ -174,14 +192,14 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       </div><details id="d-coords"><summary>Position sur la carte de France</summary>
       <p>Indiquez les coordonnées du centre de votre ville. Laissez les deux champs vides pour retirer la position manuelle.</p>
       <div class="form-grid">${field('lat','Latitude',t.lat,'type="number" step="any" min="-90" max="90" placeholder="44.56"')}${field('lng','Longitude',t.lng,'type="number" step="any" min="-180" max="180" placeholder="4.75"')}</div></details>
-      <label class="d-check"><input name="visible" type="checkbox" ${t.visible?'checked':''}> Apparaître dans l’annuaire public</label>
-      <p>Utilisez vos coordonnées professionnelles. Elles peuvent apparaître sur vos stages publiés même si votre profil est masqué.</p>
+      <label class="d-check"><input name="visible" type="checkbox" ${t.visible?'checked':''}> Apparaître dans l’annuaire public${suspended?' après la levée de la suspension':''}</label>
+      <p>${suspended?'Votre préférence est conservée. Modifier votre profil ne réactive pas la publication.':'Utilisez vos coordonnées professionnelles. Elles peuvent apparaître sur vos stages publiés même si votre profil est masqué.'}</p>
       ${errorBox}<button class="btn" type="submit">Enregistrer mon profil</button></form>`;
   }
   const content={accueil:home,stages:stageList,inscriptions:attendees,modules:resources,profil:profile};
   root.innerHTML=`<section class="wrap d-area"><div class="d-id">${av(t.photo,t.name)}<div><div class="eyebrow">Espace formateur</div><h1>${h(t.name||'Mon espace')}</h1></div>${creation}</div>
     <nav class="d-tabs d-main" aria-label="Espace formateur">${Object.entries(pages).map(([id,title])=>`<a href="#/espace${id==='accueil'?'':'/'+id}" ${page===id?'aria-current="page"':''}>${title}</a>`).join('')}</nav>
-    ${setup()}${content[page]()}</section>`;
+    ${notice()}${setup()}${content[page]()}</section>`;
   const area=root.querySelector('.d-area');
   const choose=area.querySelector('#d-session');
   if(choose) choose.onchange=()=>{location.hash='#/espace/inscriptions/'+choose.value;};
@@ -189,7 +207,7 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
     const ctrl=e.target.closest('button[data-task]'); if(!ctrl)return;
     const {task,id}=ctrl.dataset;
     if(task==='stage') editStage(lookup(id));
-    if(task==='share') share('#/stage/'+id,'Stage Vital Protect · '+lookup(id).city);
+    if(task==='share'&&lookup(id)&&!held(lookup(id))&&visibleStage(state,lookup(id))) share('#/stage/'+id,'Stage Vital Protect · '+lookup(id).city);
     if(task==='print') window.print();
     if(task==='remove'){
       const reg=state.registrations.find(r=>r.id===id);
@@ -243,10 +261,13 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   }
   function editStage(s){
     const pinned=s&&count(s.id)>0, fixed=pinned?' readonly':'';
+    const paused=held(s), locked=paused&&pinned;
     const initial=s?.module||active[0]?.id||known[0]?.id||MODULES[0].id;
     const addresses=[...new Set(owned.filter(a=>a.city===t.city&&a.zip===t.zip).map(a=>a.address))];
-    const box=modal(s?'Modifier le stage':'Créer un stage',`<form class="d-dialog">
-      ${pinned?info('Des participants sont inscrits. Seuls la capacité, les informations pratiques et le statut peuvent changer.'):''}
+    const box=modal(s?'Modifier le stage':paused?'Créer un brouillon':'Créer un stage',`<form class="d-dialog">
+      ${paused?`<aside class="d-hold"><strong>Publication suspendue</strong>
+        <p>${locked?'Ce stage est masqué et fermé aux nouvelles inscriptions. Vos inscrits sont conservés. Vous pouvez les contacter depuis « Inscriptions ».':'Vous pouvez enregistrer ce stage en brouillon. Il restera invisible dans l’agenda.'}</p>
+        ${contactTeam}</aside>`:pinned?info('Des participants sont inscrits. Seuls la capacité, les informations pratiques et le statut peuvent changer.'):''}
       <label class="field">Programme Vital Protect<select name="module" ${pinned?'disabled':''}>${MODULES.map(m=>`<option value="${m.id}" ${initial===m.id?'selected':''}>${h(m.short)} · ${h(m.audience)}</option>`).join('')}</select></label>
       <div id="d-program"></div><div class="form-grid">
       ${field('date','Date',s?.date,'type="date" required'+fixed)}
@@ -256,41 +277,43 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       ${field('address','Lieu et adresse',s?.address,'list="d-places" required maxlength="200" placeholder="Nom de la salle, rue et numéro"'+fixed,true)}
       <datalist id="d-places">${addresses.map(a=>`<option value="${h(a)}"></option>`).join('')}</datalist>
       ${field('price','Tarif par personne (€)',s?.price??30,'type="number" step="0.01" min="0" max="100000" required'+fixed)}
-      ${field('capacity','Places au total',s?.capacity??12,`type="number" step="1" min="${pinned?count(s.id):1}" max="1000" required`)}
-      <label class="field wide">Informations pratiques<textarea name="notes" rows="2" maxlength="1200" placeholder="Tenue, accès, règlement auprès de vous…">${h(s?.notes)}</textarea></label>
+      ${field('capacity','Places au total',s?.capacity??12,`type="number" step="1" min="${pinned?count(s.id):1}" max="1000" required${locked?' readonly':''}`)}
+      <label class="field wide">Informations pratiques<textarea name="notes" rows="2" maxlength="1200" ${locked?'readonly':''} placeholder="Tenue, accès, règlement auprès de vous…">${h(s?.notes)}</textarea></label>
       </div>
-      <label class="d-check"><input type="checkbox" name="full" ${s?.status==='full'?'checked':''}> Afficher complet et fermer les inscriptions</label>
+      <label class="d-check" ${paused?'hidden':''}><input type="checkbox" name="full" ${s?.status==='full'?'checked':''} ${paused?'disabled':''}> Afficher complet et fermer les inscriptions</label>
       <p class="muted">Vous encaissez directement le règlement. Aucune commission ni limitation du nombre de stages.</p>
       <p class="d-notice" id="d-valid" aria-live="polite"></p>${errorBox}
       <div class="d-actions row"><button type="submit" class="btn" value="publish">${s&&live(s)?'Enregistrer les modifications':'Publier le stage'}</button>
       ${!pinned?'<button type="submit" class="btn secondary" value="draft">Enregistrer en brouillon</button>':''}
       ${s&&live(s)?'<button type="button" class="d-danger">Annuler le stage</button>':''}</div></form>`);
     const form=box.querySelector('.d-dialog'), f=form.elements;
+    if(paused)form.querySelector('.d-hold a').onclick=closeModal;
     function preview(){
       const m=currentModule(f.module.value), exp=t.qualifications?.[m.id];
       const day=f.date.value||date;
       form.querySelector('#d-program').innerHTML=info(`<b>${h(m.name)} · ${m.duration} h</b><br>${h(m.description)}`);
       const pass=eligible(t,m.id,day)&&(!f.date.value||!f.time.value||upcoming({date:day,time:f.time.value}));
       const hint=form.querySelector('#d-valid');
-      hint.classList.toggle('d-warning',!complete||!pass);
-      hint.textContent=!complete?'Complétez votre profil professionnel avant de publier.':
+      hint.classList.toggle('d-warning',paused||!complete||!pass);
+      hint.textContent=paused?'La publication est suspendue par Vital Protect.':
+        !complete?'Complétez votre profil professionnel avant de publier.':
         !exp?'Habilitation à obtenir pour publier ce module.':
         exp<day?'Cette date dépasse votre habilitation. Demandez un recyclage dans « Mes habilitations ».':
         !pass?'Choisissez une date et une heure à venir.':'Habilitation valide jusqu’au '+fileDate(exp)+'.';
-      if((!complete||!pass)&&!pinned)hint.textContent+=' Un brouillon reste possible.';
-      form.querySelector('[value="publish"]').disabled=!complete||!pass;
+      if(!paused&&(!complete||!pass)&&!pinned)hint.textContent+=' Un brouillon reste possible.';
+      form.querySelector('[value="publish"]').disabled=paused||!complete||!pass;
     }
     preview();
     for(const input of [f.date,f.time,f.module])input.addEventListener('input',preview);
     const cancel=form.querySelector('.d-danger');
     if(cancel)cancel.onclick=()=>{
       closeModal();
-      confirmAction('Annuler le stage',`Vous allez annuler la date du ${dateFr(s.date)} à ${h(s.city)}. Les réservations seront fermées et la fiche indiquera l’annulation. Prévenez les participants directement.`,{type:'stage',stage:{id:s.id,status:'cancelled'}},'Stage annulé',sessions+'/archives');
+      confirmAction('Annuler le stage',`Vous allez annuler la date du ${dateFr(s.date)} à ${h(s.city)}. ${paused?'La publication est suspendue.':'Les réservations seront fermées et la fiche indiquera l’annulation.'} Prévenez les participants directement.`,{type:'stage',stage:{id:s.id,status:'cancelled'}},'Stage annulé',sessions+'/archives');
     };
     form.onsubmit=e=>{
       e.preventDefault();
       const status=e.submitter?.value==='draft'?'draft':f.full.checked?'full':'published';
-      if(status!=='draft'&&(!complete||form.querySelector('[value="publish"]').disabled)){
+      if(status!=='draft'&&(paused||!complete||form.querySelector('[value="publish"]').disabled)){
         preview();
         form.querySelector('#d-valid').scrollIntoView({block:'nearest'});
         return;

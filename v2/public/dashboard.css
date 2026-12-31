@@ -48,6 +48,11 @@
 .d-area .d-setup{border:1px solid #d2e3f5;border-left:4px solid var(--blue);background:#eff7ff;padding:20px 24px;border-radius:14px}
 .d-setup h2,.d-deadlines h2{display:flex;align-items:center;gap:9px;font-size:19px;margin-bottom:6px}
 .d-setup .btn{flex:none}
+.d-area .d-hold,.d-dialog .d-hold{background:#fff7e6;border:1px solid #f1d8a2;border-left:4px solid #bf7218;color:#74400b}
+.d-hold :is(h2,h3,p){color:#74400b}
+.d-dialog .d-hold{display:grid;justify-items:start;gap:8px;padding:14px;border-radius:12px}
+.d-attendees .d-hold{margin-block:16px}
+.d-area .d-hold .btn,.d-dialog .d-hold .btn{max-width:100%}
 .d-deadlines h2 svg{color:var(--blue);flex:none}
 .d-deadlines>div:first-child{flex:1}
 .d-deadlines>div:last-child{flex:0 1 338px;display:grid;justify-items:start;gap:12px}

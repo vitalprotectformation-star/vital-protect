@@ -1,3 +1,4 @@
+import {admin} from './admin.mjs'
 import {downloadEvent} from './calendrier.mjs'
 import {home,method,enterprise,contactPage,programme,gallery,titles} from './vitrine.mjs'
 import {trainerPage} from './formation.mjs'
@@ -95,7 +96,7 @@ const initials=t=>t.name.trim().split(/\s+/).slice(0,2).map(p=>p[0]).join('')
 const portrait=t=>`<span class="portrait">${t.photo?`<img src="${esc(t.photo)}" alt="">`:esc(initials(t))}</span>`
 const shareBtn=()=>`<button class="btn secondary small" data-cmd="share">${icon('share')} Partager</button>`
 function profile(t){
- if(!t?.visible||!MODULES.some(m=>eligible(t,m.id)))return missing()
+ if(t?.onHold||!t?.visible||!MODULES.some(m=>eligible(t,m.id)))return missing()
  const s=upcomingStages().filter(s=>s.trainerId===t.id)
  return `<div class="wrap section"><div class="above">${btn('reseau','Tous les formateurs','text reverse','back')}${shareBtn()}</div><div class="card profile">${portrait(t)}<div><div class="eyebrow">Formateur du réseau · ${address(t)}</div><h1>${esc(t.name)}</h1><p>${esc(t.bio)}</p><div class="row">${MODULES.filter(m=>eligible(t,m.id)).map(m=>`<span class="chip">${icon('check')} ${m.short}</span>`).join('')}</div>${contactLinks(t)}</div></div>
  <h2 class="mid">Stages à venir</h2>${s.length?cards(s):'<p>Ce formateur n’a pas encore publié de prochaine date. Vous pouvez le contacter directement.</p>'}</div>`
@@ -165,83 +166,36 @@ function demoDialog(){
  d.querySelector('#switch').onclick=()=>{choose(d.querySelector('select').value);closeModal();if(location.hash==='#/espace')render();else location.hash='/espace'}
  d.querySelectorAll('a').forEach(l=>l.onclick=closeModal)
 }
-function admin(){
- const types={local:'Stage demandé',training:'Formation initiale',renewal:'Recyclage',enterprise:'Entreprise',contact:'Message'}
- const open=state.requests.filter(q=>q.status==='pending').reverse()
- const closed=state.requests.filter(q=>q.status==='processed').reverse()
- const stages=upcomingStages()
- const total=state.registrations.filter(r=>r.status==='confirmed'&&stages.some(s=>s.id===r.stageId)).length
- const stats=[[state.trainers.length,'Formateurs rattachés','members'],[stages.length,'Stages à venir','events'],[total,'Inscrits à venir','events']]
- const areas=new Map()
- for(const q of open.filter(q=>q.type==='local')){
-  const key=normalize(q.city),area=areas.get(key)||{label:q.city,count:0}
-  area.count++;areas.set(key,area)
- }
- const areasList=[...areas.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'fr'))
- function item(q){
-  const fee=q.type==='training'?PRICES.training[q.modules.length]:q.type==='renewal'?PRICES.renewal:0
-  return `<article class="card admin-card">
-   <div class="eyebrow">${types[q.type]}${fee?' · '+money(fee):''}</div>
-   <h3>${esc(q.name)}${q.city?' · '+esc(q.city):''}</h3>
-   <p><a class="vp-reply" href="mailto:${esc(encodeURIComponent(q.email).replace('%40','@'))}">${esc(q.email)}</a> ${esc(q.phone)}</p>
-   ${q.createdAt?`<small>Reçue le ${esc(new Date(q.createdAt).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris'}))}</small>`:''}
-   ${q.modules.length?`<p>${q.modules.map(x=>getMod(x)?.short).join(' · ')}</p>`:''}
-   ${q.message?`<p>${esc(q.message)}</p>`:''}
-   ${q.until?`<p>Recyclage validé jusqu’au ${dateFr(q.until)}.</p>`:''}
-   ${q.status==='pending'?`<div class="row">
-    ${q.type==='renewal'?`<button class="btn small" data-cmd="renew" data-id="${esc(q.id)}">Valider le recyclage</button>`:''}
-    ${!demo&&q.type==='training'?`<button class="btn small" data-cmd="linkTrainer" data-id="${esc(q.id)}">Rattacher ce candidat</button>`:''}
-    ${q.trainerId?`<button class="btn small" data-cmd="qualify" data-id="${esc(q.trainerId)}">Habilitations</button>`:''}
-    <button class="btn secondary small" data-cmd="process" data-id="${esc(q.id)}">Marquer comme traitée</button></div>`:''}
-   </article>`
- }
- function member(t){
-  const dates=MODULES.filter(m=>t.qualifications[m.id]).map(m=>m.short+(eligible(t,m.id)?' jusqu’au ':' expiré le ')+esc(t.qualifications[m.id].split('-').reverse().join('/')))
-  return `<div class="adminrow"><div><h3>${esc(t.name)}${t.city?' · '+esc(t.city):''}</h3><small>${dates.join(' • ')||'Aucune habilitation active'}</small></div>
-   <button class="btn small secondary" data-cmd="qualify" data-id="${esc(t.id)}">Gérer</button></div>`
- }
- root.innerHTML=`<div class="wrap section">
- ${pageTitle('Administration','Suivi du réseau','Examinez les demandes et mettez à jour les habilitations après validation pédagogique.')}
- <div class="d-stats">${stats.map(([value,label,anchor])=>`<a href="#/admin/${anchor}"><strong>${value}</strong>${icon('down')}<span>${label}</span></a>`).join('')}</div>
- ${demo?'':'<div class="row"><button class="btn" data-cmd="linkTrainer">Rattacher un formateur</button><small>Compte Vital Protect confirmé requis.</small></div>'}
- <h2 class="mid">Demandes en attente (${open.length})</h2>
- ${areasList.length?`<div class="vp-area-summary"><label class="field">Demandes de stage par ville<select id="area-select"><option value="">Toutes les demandes</option>${areasList.map((area,i)=>`<option value="${i}">${esc(area.label)} (${area.count})</option>`).join('')}</select></label></div>`:''}
- <div class="stack" id="waiting">${open.length?open.map(item).join(''):'<p class="muted">Aucune demande en attente.</p>'}</div>
- ${closed.length?`<details class="mid"><summary>Demandes traitées (${closed.length})</summary><div class="stack mid">${closed.map(item).join('')}</div></details>`:''}
- <h2 class="mid" id="members">Habilitations des formateurs</h2>
- ${state.trainers.length?state.trainers.map(member).join(''):'<p class="notice">Rattachez un premier formateur avec l’adresse de son compte. Vous pourrez ensuite valider les modules qu’il est autorisé à enseigner.</p>'}
- <h2 class="mid" id="events">Stages du réseau</h2>
- ${stages.length?stages.map(s=>`<div class="adminrow"><div><h3>${esc(s.city)} · ${getMod(s.module).short}</h3>
- <small>${dateFr(s.date)} · ${esc(byId(s.trainerId).name)} · ${state.registrations.filter(r=>r.status==='confirmed'&&r.stageId===s.id).length} / ${s.capacity} inscrits</small></div>${btn('stage/'+s.id,'Voir le stage','small secondary')}</div>`).join(''):'<p class="muted">Les prochains stages apparaîtront ici dès leur publication.</p>'}</div>`
- const filter=$('#area-select')
- if(filter)filter.onchange=()=>{
-  const area=areasList[filter.value]
-  $('#waiting').innerHTML=open.filter(q=>!area||q.type==='local'&&normalize(q.city)===normalize(area.label)).map(item).join('')
- }
- const anchor=routes()[1]
- if(['members','events'].includes(anchor))$('#'+anchor).scrollIntoView()
-}
 function linkTrainer(id){
  const q=state.requests.find(r=>r.id===id&&r.type==='training')
- const d=modal('Rattacher un formateur',`<p>Vérifiez l’identité du formateur et l’adresse de son compte Vital Protect confirmé. Il pourra compléter sa fiche et préparer des stages. Vous validerez chaque module séparément.</p>
+ const d=modal(demo?'Ajouter un formateur':'Rattacher un formateur',`<p>${demo?'Créez un profil fictif pour essayer le parcours. Utilisez ensuite « Tester les rôles » pour ouvrir son espace.':'Vérifiez l’identité du formateur et l’adresse de son compte Vital Protect confirmé. Il pourra compléter sa fiche et préparer des stages. Vous validerez chaque module séparément.'}</p>
  <form class="stack"><label class="field">Nom et prénom<input name="name" required minlength="2" maxlength="100" value="${esc(q?.name)}" autocomplete="off"></label>
  <label class="field">Adresse e-mail du compte<input name="email" type="email" required maxlength="180" value="${esc(q?.email)}" autocomplete="off"></label>
- <p class="notice">La fiche sera masquée par défaut. Aucun e-mail ne sera envoyé.</p><p class="err" role="alert"></p><button class="btn">Confirmer le rattachement</button></form>`)
- submit(d,async data=>{await run({type:'linkTrainer',...data});closeModal();await render();toast('Formateur rattaché. Vous pouvez gérer ses habilitations.')})
+ <p class="notice">La fiche sera masquée par défaut. Aucun e-mail ne sera envoyé.</p><p class="err" role="alert"></p><button class="btn">${demo?'Créer la fiche':'Confirmer le rattachement'}</button></form>`)
+ submit(d,async data=>{await run({type:demo?'demoTrainer':'linkTrainer',...data});closeModal();await render();toast('Formateur rattaché. Vous pouvez gérer ses habilitations.')})
 }
 function renew(id){
  const q=state.requests.find(r=>r.id===id&&r.type==='renewal')
  if(!q)return
  const d=modal('Valider le recyclage',`<p>Confirmez que ${esc(q.name)} a suivi et validé le recyclage pour les modules suivants.</p><ul>${q.modules.map(m=>`<li>${esc(getMod(m).name)}</li>`).join('')}</ul><p class="notice">Nouvelle échéance commune le ${dateFr(addYears(today(),PRICES.years))}. La demande sera classée. Aucun paiement ne sera déclenché.</p><form class="stack"><p class="err" role="alert"></p><button class="btn">Confirmer pour deux ans</button></form>`)
- submit(d,async()=>{await run({type:'renew',id});closeModal();await render();toast('Recyclage validé pour deux ans.')})
+ submit(d,async()=>{await run({type:'renew',id,expected:q.decision||q.status,expectedUpdatedAt:q.updatedAt||''});closeModal();await render();toast('Recyclage validé pour deux ans.')})
 }
-function qualify(id){
+function qualify(id,initial){
  const t=byId(id)
  const d=modal('Habilitations · '+t.name,`<p>Validez chaque module évalué. L’habilitation doit couvrir la date du stage. Le retrait suspend la publication du module.</p><form class="stack"><label class="field">Module<select name="module">${MODULES.map(m=>`<option value="${m.id}">${m.short}</option>`).join('')}</select></label><p class="notice"></p><label class="field">Décision<select name="choice"><option value="yes">Valider pour deux ans à compter de ce jour</option><option value="no">Retirer l’habilitation</option></select></label><p class="err" role="alert"></p><button class="btn">Confirmer la décision</button></form>`)
  const sel=d.querySelector('select')
- const show=()=>d.querySelector('.notice').textContent=t.qualifications[sel.value]?'Échéance actuelle · '+dateFr(t.qualifications[sel.value]):'Module non habilité'
+ if(getMod(initial))sel.value=initial
+ const show=()=>{
+  const expires=t.qualifications[sel.value],remove=d.querySelector('[name=choice]').value==='no'
+  const impacted=state.stages.filter(s=>s.trainerId===id&&s.module===sel.value&&upcoming(s)&&['published','full'].includes(s.status))
+  const count=state.registrations.filter(r=>r.status==='confirmed'&&impacted.some(s=>s.id===r.stageId)).length
+  d.querySelector('.notice').textContent=(expires?'Échéance actuelle · '+dateFr(expires):'Module non habilité')+
+   (remove?(expires?' · '+impacted.length+' stage(s) à venir et '+count+' inscription(s) à vérifier. Les inscrits seront conservés.':''):' · Nouvelle échéance le '+dateFr(addYears(today(),PRICES.years)))
+  d.querySelector('form button').disabled=remove&&!expires
+ }
+ d.querySelector('[name=choice]').onchange=show
  sel.onchange=show;show()
- submit(d,async data=>{await run({type:'qualify',trainerId:id,module:data.module,until:data.choice==='yes'?addYears(today(),PRICES.years):''});closeModal();await render();toast('Habilitation mise à jour.')})
+ submit(d,async data=>{await run({type:'qualify',trainerId:id,module:data.module,expected:t.qualifications[data.module]||'',until:data.choice==='yes'?addYears(today(),PRICES.years):''});closeModal();await render();toast('Habilitation mise à jour.')})
 }
 function login(){
  root.innerHTML=`<div class="wrap section"><div class="card login"><h2>Accès au réseau</h2><p>Utilisez les identifiants de votre compte Vital Protect rattaché au réseau.</p><form class="stack"><label class="field">Adresse e-mail<input name="email" type="email" required autocomplete="username"></label><label class="field">Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><p role="alert" class="err"></p><button class="btn">Se connecter</button></form></div></div>`
@@ -268,10 +222,9 @@ document.addEventListener('click',async e=>{
    try{await run({type:'logout'});location.hash='/';await render()}
    catch(err){if(!err.sessionExpired){root.innerHTML='<div class="wrap section">Déconnexion non confirmée. <button class="btn" data-cmd="logout">Réessayer</button></div>'}}
   }
-  if(cmd==='process'){await run({type:'process',id});await render();toast('Demande traitée.')}
-  if(cmd==='linkTrainer'&&!demo&&actor.role==='admin')linkTrainer(id)
+  if(cmd==='linkTrainer'&&actor.role==='admin')linkTrainer(id)
   if(cmd==='renew'&&actor.role==='admin')renew(id)
-  if(cmd==='qualify'&&actor.role==='admin')qualify(id)
+  if(cmd==='qualify'&&actor.role==='admin')qualify(id,el.dataset.module)
   if(cmd==='reset'&&demo)modal('Réinitialiser les essais ?',`<p>Les changements locaux seront remplacés par les exemples de départ.</p><button class="btn" data-cmd="reset-ok">Réinitialiser les essais</button>`)
   if(cmd==='reset-ok'&&demo){closeModal();reset();location.hash='/';await render()}
  }catch(err){toast(err.message)}
@@ -303,7 +256,11 @@ async function render(){
     break
    }
    case 'espace':dashboard(root,{state,trainer:byId(actor.trainerId),route,render,run});break
-   case 'admin':admin();break
+   case 'admin':{
+    $('#site-header').innerHTML=`<div class="ad-bar"><div>${logo}<a class="ad-brand" href="#/admin">Administration</a></div>
+    <a class="ad-back" href="#/">${icon('back')} Voir le site</a></div>`
+    admin(root,{state,route,render,run,demo});break
+   }
    default:root.innerHTML=missing()
   }
  }catch(err){if(n!==seq||err.sessionExpired)return;root.innerHTML=`<section class="wrap section"><h2>Ouverture impossible</h2><p>${esc(err.message)}</p><button class="btn mid" type="button" id="retry">Réessayer</button></section>`;$('#retry').onclick=()=>render()}

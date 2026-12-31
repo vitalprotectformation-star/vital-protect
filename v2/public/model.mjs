@@ -18,7 +18,9 @@ export const eligible=(t,m,date=today())=>!!t&&hasModule(m)&&!!t.qualifications?
 export const upcoming=s=>s.date>today()||(s.date===today()&&s.time>clock())
 export const remaining=(db,s)=>s.status==='full'||s.status==='cancelled'?0:Math.max(0,s.remaining??s.capacity-db.registrations.filter(r=>r.stageId===s.id&&r.status==='confirmed').length)
 export function visibleStage(db,s){
- return s.status!=='draft'&&(s.status==='cancelled'||eligible(db.trainers.find(t=>t.id===s.trainerId),s.module,s.date))
+ if(!s||s.onHold||!['published','full','cancelled'].includes(s.status))return false
+ const trainer=db.trainers.find(t=>t.id===s.trainerId)
+ return !!trainer&&!trainer.onHold&&(s.status==='cancelled'||eligible(trainer,s.module,s.date))
 }
 function must(condition,err){if(!condition)throw new Error(err)}
 function clean(v,max=100,min=0,label='Champ'){
@@ -39,20 +41,68 @@ function contact(o){
  must(!phone||(/^[+\d.() \-]+$/.test(phone)&&phone.replace(/\D/g,'').length>=8),'Numéro de téléphone invalide.')
  return {name,email,phone}
 }
+// Les listes explicites empêchent les notes et les historiques internes
+// d'arriver dans les réponses des visiteurs et des formateurs.
+const pick=(item,fields)=>Object.fromEntries(fields.filter(key=>Object.hasOwn(item,key)).map(key=>[key,item[key]]))
+const stageFields=['id','trainerId','module','city','zip','address','date','time','price','capacity','notes','status']
+const trainerFields=['id','name','city','zip','email','phone','bio','photo','visible','lat','lng','qualifications']
+const contactFields=['id','name','email','phone','createdAt','status']
 export function snapshot(db,actor){
- const admin=actor.role==='admin',mine=t=>actor.role==='trainer'&&actor.trainerId===t.trainerId
- const stages=db.stages.filter(s=>admin||mine(s)||visibleStage(db,s)).map(s=>({...s,remaining:remaining(db,s)}))
- const directory=t=>t.visible&&MODULES.some(m=>eligible(t,m.id))
- const trainers=db.trainers.filter(t=>admin||t.id===actor.trainerId||directory(t)||stages.some(s=>s.trainerId===t.id)).map(t=>{
-  const {id,name,city,zip,email,phone,bio,photo,visible,lat,lng,qualifications}=t
-  if(!admin&&t.id!==actor.trainerId){
-   const current=Object.fromEntries(Object.entries(qualifications).filter(([m])=>eligible(t,m)))
-   if(!directory(t))return {id,name,visible:false,qualifications:current,email,phone,photo:''}
-   return {id,name,city,zip,email,phone,bio,photo,visible,lat,lng,qualifications:current}
-  }
-  return {id,name,city,zip,email,phone,bio,photo,visible,lat,lng,qualifications}
+ if(actor.role==='admin')return {
+  trainers:db.trainers,stages:db.stages.map(s=>({...s,remaining:remaining(db,s)})),
+  registrations:db.registrations,requests:db.requests
+ }
+ const owns=id=>actor.role==='trainer'&&!!id&&actor.trainerId===id
+ const owned=new Set(db.stages.filter(s=>owns(s.trainerId)).map(s=>s.id))
+ const stages=db.stages.filter(s=>owned.has(s.id)||visibleStage(db,s)).map(s=>({
+  ...pick(s,stageFields),remaining:remaining(db,s),...(owned.has(s.id)?{onHold:!!s.onHold}:{})
+ }))
+ const directory=t=>!t.onHold&&t.visible&&MODULES.some(m=>eligible(t,m.id))
+ const trainers=db.trainers.filter(t=>owns(t.id)||directory(t)||stages.some(s=>s.trainerId===t.id)).map(t=>{
+  if(owns(t.id))return {...pick(t,trainerFields),onHold:!!t.onHold}
+  const qualifications=Object.fromEntries(Object.entries(t.qualifications||{}).filter(([m])=>eligible(t,m)))
+  if(!directory(t))return {...pick(t,['id','name','email','phone']),visible:false,qualifications,photo:''}
+  return {...pick(t,trainerFields),qualifications}
  })
- return {trainers,stages,registrations:db.registrations.filter(r=>admin||stages.some(s=>s.id===r.stageId&&mine(s))),requests:db.requests.filter(r=>admin||mine(r))}
+ const registrations=db.registrations.filter(r=>owned.has(r.stageId)).map(r=>pick(r,[...contactFields,'stageId']))
+ const requests=db.requests.filter(r=>owns(r.trainerId)).map(r=>pick(r,[
+  ...contactFields,'type','trainerId','city','modules','message','renewedAt','until'
+ ]))
+ return {trainers,stages,registrations,requests}
+}
+
+function log(item,at,label){
+ item.history=[...(item.history||[]).slice(-49),{at,label}]
+}
+function checkExpected(expected,current){
+ if(expected!==undefined)must(expected===current,'Le dossier a changé. Actualisez la page avant de confirmer.')
+}
+const decisions={
+ pending:'Demande en attente',reviewing:'Examen en cours',accepted:'Candidature retenue',
+ declined:'Demande refusée',processed:'Demande traitée'
+}
+function review(db,r,a,at){
+ const current=r.decision??r.status
+ checkExpected(a.expected,current)
+ checkExpected(a.expectedUpdatedAt,r.updatedAt??'')
+ const decision=a.type==='process'?'processed':a.decision
+ must(typeof decision==='string'&&Object.hasOwn(decisions,decision),'Décision non valide.')
+ must(decision!=='accepted'||r.type==='training','Seule une candidature peut être retenue.')
+ must(!r.renewedAt||decision==='processed','Un recyclage validé ne peut pas être rouvert.')
+ const pending=decision==='pending'||decision==='reviewing'
+ if(pending&&r.type==='renewal'){
+  must(!db.requests.some(q=>q.id!==r.id&&q.type==='renewal'&&q.trainerId===r.trainerId&&q.status==='pending'),
+   'Une demande de recyclage est déjà ouverte pour ce formateur.')
+ }
+ must(a.note===undefined||typeof a.note==='string','Note interne non valide.')
+ const note=a.note===undefined?(r.adminNote??''):clean(a.note,1500,0,'Note interne')
+ const changed=note!==(r.adminNote??'')
+ const action=decision==='pending'&&r.status==='processed'?'Demande rouverte':decisions[decision]
+ // Une deuxième modification du même dossier peut tomber dans la même milliseconde.
+ if(r.updatedAt&&at<=r.updatedAt)at=new Date(Date.parse(r.updatedAt)+1).toISOString()
+ Object.assign(r,{status:pending?'pending':'processed',decision,adminNote:note,updatedAt:at})
+ log(r,at,changed?(current===decision?'Note interne modifiée':action+' · Note interne modifiée'):action)
+ return {id:r.id}
 }
 export function act(db,a,actor){
  must(a&&typeof a==='object','Action manquante.')
@@ -60,6 +110,31 @@ export function act(db,a,actor){
  const t=actor.role==='trainer'&&db.trainers.find(t=>t.id===actor.trainerId)
  const createdAt=new Date().toISOString()
  switch(a.type){
+ case 'editTrainer':{
+  const target=db.trainers.find(q=>q.id===a.trainerId)
+  must(admin&&target&&a.profile,'Profil non modifiable.')
+  const details={...contact(a.profile),...place(a.profile)}
+  // Les coordonnées de la commune précédente ne doivent pas rester sur la carte.
+  if(details.city!==target.city||details.zip!==target.zip)Object.assign(details,{lat:null,lng:null})
+  Object.assign(target,details)
+  log(target,createdAt,'Coordonnées professionnelles mises à jour')
+  return {id:target.id}
+ }
+ case 'holdTrainer':
+ case 'holdStage':{
+  const trainer=a.type==='holdTrainer'
+  const target=trainer?db.trainers.find(q=>q.id===a.trainerId):db.stages.find(q=>q.id===a.id)
+  must(admin&&target&&typeof a.hold==='boolean','Publication non modifiable.')
+  checkExpected(a.expected,!!target.onHold)
+  must(a.hold!==!!target.onHold,'Cette décision est déjà appliquée.')
+  must(!a.hold||typeof a.reason==='string','Précisez le motif de suspension.')
+  const reason=a.hold?clean(a.reason,500,1,'Motif de suspension'):''
+  const scope=trainer?'Publications du formateur':'Publication du stage'
+  const status=a.hold?(trainer?'suspendues':'suspendue'):(trainer?'rétablies':'rétablie')
+  Object.assign(target,{onHold:a.hold,holdReason:reason})
+  log(target,createdAt,scope+' '+status+(reason?' · '+reason:''))
+  return {id:target.id}
+ }
  case 'profile':{
   must(t&&a.profile,'Accès formateur requis.')
   const p=a.profile,photo=clean(p.photo,128000)
@@ -81,6 +156,7 @@ export function act(db,a,actor){
   must(hasModule(s.module)&&['draft','full','published'].includes(s.status),'Module ou statut invalide.')
   must(isDate(s.date)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time),'Vérifiez la date et l’heure.')
   if(s.status!=='draft'){
+   must(!t.onHold&&!old?.onHold,'Publication suspendue par Vital Protect.')
    contact(t);place(t)
    must(upcoming(s),'La date doit être à venir.')
    must(eligible(t,s.module,s.date),'Habilitation à renouveler avant cette date. Enregistrez un brouillon.')
@@ -107,7 +183,10 @@ export function act(db,a,actor){
  case 'cancelRegistration':{
   const r=db.registrations.find(r=>r.id===a.id)
   must(r&&(admin||t&&db.stages.some(s=>s.id===r.stageId&&s.trainerId===t.id)),'Accès refusé.')
-  r.status='cancelled';return {id:r.id}
+  must(r.status==='confirmed','Cette inscription est déjà annulée.')
+  r.status='cancelled'
+  if(admin)log(r,createdAt,'Désistement enregistré par l’administration')
+  return {id:r.id}
  }
  case 'request':{
   const q=a.request, type=q?.type
@@ -123,28 +202,38 @@ export function act(db,a,actor){
    must(modules.length<=1,'Choisissez un seul module.')
   }
   const who=type==='renewal'?t:q,id=uid()
-  db.requests.push({id,type,...contact(who),city:clean(who.city,100),message:clean(q.message,1500),modules,...(type==='renewal'?{trainerId:t.id}:{}),createdAt,status:'pending'})
+  db.requests.push({id,type,...contact(who),city:clean(who.city,100),message:clean(q.message,1500),modules,...(type==='renewal'?{trainerId:t.id}:{}),createdAt,status:'pending',decision:'pending'})
   return {id}
  }
+ case 'review':
  case 'process':{
   const r=db.requests.find(q=>q.id===a.id)
   must(admin&&r,'Demande non accessible.')
-  r.status='processed';return {id:r.id}
+  return review(db,r,a,createdAt)
  }
  case 'renew':{
   const r=db.requests.find(q=>q.id===a.id&&q.type==='renewal'&&q.status==='pending')
   const target=r&&db.trainers.find(t=>t.id===r.trainerId)
   must(admin&&target,'Demande non accessible ou déjà traitée.')
+  checkExpected(a.expected,r.decision??r.status)
+  checkExpected(a.expectedUpdatedAt,r.updatedAt??'')
   must(r.modules.length&&r.modules.every(m=>hasModule(m)&&target.qualifications[m]),'Les habilitations ont changé. Vérifiez le dossier.')
   const until=addYears(today(),PRICES.years)
   for(const m of r.modules)target.qualifications[m]=until
-  Object.assign(r,{status:'processed',renewedAt:createdAt,until})
+  Object.assign(r,{status:'processed',decision:'processed',renewedAt:createdAt,updatedAt:createdAt,until})
+  const names=r.modules.map(id=>MODULES.find(m=>m.id===id).short).join(', ')
+  const summary='Recyclage validé jusqu’au '+until.split('-').reverse().join('/')+' · '+names
+  log(r,createdAt,summary)
+  log(target,createdAt,summary)
   return {id:r.id}
  }
  case 'qualify':{
   const target=db.trainers.find(q=>q.id===a.trainerId)
   must(admin&&target&&hasModule(a.module)&&(a.until===''||a.until===addYears(today(),PRICES.years)),'Habilitation non modifiable.')
+  checkExpected(a.expected,target.qualifications[a.module]??'')
   if(a.until)target.qualifications[a.module]=a.until;else delete target.qualifications[a.module]
+  const name=MODULES.find(m=>m.id===a.module).short
+  log(target,createdAt,name+' · '+(a.until?'Habilitation validée jusqu’au '+a.until.split('-').reverse().join('/'):'Habilitation retirée'))
   return {id:target.id}
  }
  default: throw new Error('Action inconnue.')

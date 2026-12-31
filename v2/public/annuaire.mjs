@@ -39,7 +39,7 @@ function project(trainer, place) {
 
 function entries(state) {
   const date = today();
-  return state.trainers.filter(t => t.visible).map(t => {
+  return state.trainers.filter(t => t.visible && !t.onHold).map(t => {
     const modules = MODULES.filter(m => eligible(t, m.id, date));
     const place = location(t.zip);
     const index = normalize([t.name, t.city, place.name, place.department].join(' '));
