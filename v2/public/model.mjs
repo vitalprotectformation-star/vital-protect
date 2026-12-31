@@ -111,12 +111,16 @@ export function act(db,a,actor){
  }
  case 'request':{
   const q=a.request, type=q?.type
-  must(['training','renewal','enterprise','contact'].includes(type),'Demande invalide.')
+  must(['training','renewal','enterprise','contact','local'].includes(type),'Demande invalide.')
   const modules=type==='renewal'&&t?Object.keys(t.qualifications).filter(m=>t.qualifications[m]&&hasModule(m)):[...new Set(q.modules||[])]
   must(modules.every(hasModule)&&(!['training','renewal'].includes(type)||modules.length>0),'Choisissez au moins un module.')
   if(type==='renewal'){
    must(t,'Accès formateur requis.')
    must(!db.requests.some(r=>r.type==='renewal'&&r.trainerId===t.id&&r.status==='pending'),'Votre demande est déjà enregistrée.')
+  }
+  if(type==='local'){
+   clean(q.city,90,1,'Ville ou code postal')
+   must(modules.length<=1,'Choisissez un seul module.')
   }
   const who=type==='renewal'?t:q,id=uid()
   db.requests.push({id,type,...contact(who),city:clean(who.city,100),message:clean(q.message,1500),modules,...(type==='renewal'?{trainerId:t.id}:{}),createdAt,status:'pending'})

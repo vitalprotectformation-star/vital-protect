@@ -213,7 +213,7 @@ export function annuaire(root, { state }) {
       : `<li class="vpdir-empty">${icon('search')}<p>${people.length
         ? 'Essayez un autre département ou élargissez votre recherche à tous les modules.'
         : 'Aucun profil public n’est disponible pour le moment.'}</p>
-         ${people.length ? '<button class="btn small secondary" type="button" data-reset>Voir tous les formateurs</button>' : '<a class="btn small secondary" href="#/stages">Consulter les stages</a>'}</li>`;
+         ${people.length ? '<button class="btn small secondary" type="button" data-reset>Voir tous les formateurs</button>' : ''}<button class="btn small" data-cmd="local" type="button">Demander un stage</button></li>`;
     results.scrollTop = 0;
   }
   function update() {

@@ -28,3 +28,11 @@ Avec Node 22 ou 24, exécuter les commandes suivantes sans variables de déploie
 Voir [le fonctionnement du serveur](v2/docs/serveur.md). Cette branche utilise un arbre de fichiers autonome et bloque le déploiement de production. Une mise en ligne demande un plan de reprise, une revue des accès, des contenus pédagogiques et des mentions du site, ainsi qu’une validation des parcours réels.
 
 La carte utilise les contours Natural Earth pour la métropole et la Corse. La liste accepte aussi les autres territoires. Les photos et le logo proviennent du dépôt Vital Protect. Police Inter sous OFL, licence dans v2/public/fonts.
+
+## Parcours publics
+
+L’accueil présente les trois programmes et les deux parcours vers les stages ou la formation de formateur. Les titres courts des modules servent à l’orientation. Les identifiants, les objectifs et les durées des programmes restent inchangés.
+
+Une demande de stage peut être déposée depuis l’accueil, un programme, l’agenda, l’annuaire et la page de contact. Ce type de demande (`local`) conserve la ville, le module éventuel et les coordonnées dans le pilote. Le filtre de l’administration regroupe les villes saisies sans distinguer accents et casse. Ces demandes ne sont ni des réservations ni des listes d’inscrits transmises aux formateurs.
+
+Une inscription confirmée donne accès à un fichier calendrier individuel généré sur l’appareil avec les horaires de Paris, le lieu et la fiche du stage. Les données personnelles de l’inscrit en sont exclues. Une modification ultérieure du stage ne met pas à jour le calendrier importé.

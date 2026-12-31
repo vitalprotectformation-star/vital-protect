@@ -88,3 +88,13 @@ test('un recyclage en attente ne peut pas rétablir un module retiré',()=>{
  assert.equal(db.requests[0].status,'pending')
  assert(!t.qualifications.m1)
 })
+test('ville demandée visible uniquement dans l’administration',()=>{
+ const db=seed(),request={type:'local',modules:['m2'],name:'Nom essai',email:'nom@example.invalid',city:'Viviers',message:'Samedi'}
+ const {id}=act(db,{type:'request',request},guest)
+ assert(!snapshot(db,guest).requests.some(r=>r.id===id))
+ assert(!snapshot(db,actor).requests.some(r=>r.id===id))
+ assert.equal(snapshot(db,admin).requests.find(r=>r.id===id).city,'Viviers')
+ for(const invalid of [{city:''},{modules:['m2','m1']},{modules:['autre']}]){
+  assert.throws(()=>act(db,{type:'request',request:{...request,...invalid}},guest))
+ }
+})
