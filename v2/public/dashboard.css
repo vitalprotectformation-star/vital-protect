@@ -42,6 +42,18 @@
 .d-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;font-size:12px;font-weight:600;background:#eff3f8;color:#42516d;border-radius:8px;line-height:1.25}
 .d-badge.green{color:#075b47;background:#e1f7f1}
 .d-badge.red{color:#973622;background:#ffede5}
+.d-badge.blue{color:#154979;background:#e6f2ff}
+.d-badge.amber{color:#7d470e;background:#fff0cf}
+.d-area .d-setup,.d-area .d-deadlines{display:flex;align-items:center;justify-content:space-between;gap:18px 26px;margin:0 0 22px}
+.d-area .d-setup{border:1px solid #d2e3f5;border-left:4px solid var(--blue);background:#eff7ff;padding:20px 24px;border-radius:14px}
+.d-setup h2,.d-deadlines h2{display:flex;align-items:center;gap:9px;font-size:19px;margin-bottom:6px}
+.d-setup .btn{flex:none}
+.d-deadlines h2 svg{color:var(--blue);flex:none}
+.d-deadlines>div:first-child{flex:1}
+.d-deadlines>div:last-child{flex:0 1 338px;display:grid;justify-items:start;gap:12px}
+.d-deadlines ul{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:8px}
+.d-deadlines li{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-size:14px}
+.d-deadlines li strong{min-width:92px}
 .d-cert h3{margin-top:12px}
 .d-cert p{margin:6px 0 13px}
 .d-area .d-hint,.d-dialog .d-hint,.d-summary,.d-empty{padding:14px 16px;border-radius:10px;background:#eaf3fb;color:#23486c;line-height:1.55;font-size:14px}
@@ -70,6 +82,9 @@
 .d-print b{color:var(--blue);font-size:15px}
 @media(max-width:860px){
  .d-columns{grid-template-columns:1fr}
+ .d-area .d-setup,.d-area .d-deadlines{align-items:flex-start;flex-direction:column;gap:14px;margin-bottom:18px}
+ .d-deadlines>div:last-child{flex-basis:auto}
+ .d-deadlines>div:first-child{flex:auto}
  .d-main{gap:2px 18px}
  .d-main a,.d-main a[aria-current],.d-main a:hover{padding:9px 0}
 }
@@ -85,6 +100,10 @@
  .d-tabs:not(.d-main) a{padding:9px 10px}
  .d-main{margin:12px 0 18px}
  .d-area .card{padding:17px}
+ .d-area .d-setup{padding:16px}
+ .d-deadlines li{gap:4px 8px}
+ .d-deadlines li strong{min-width:0}
+ .d-setup h2,.d-deadlines h2{font-size:17px}
  .d-area .d-stage{align-items:flex-start;gap:12px}
  .d-stage .d-tools{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .d-stage-info{flex-basis:145px}

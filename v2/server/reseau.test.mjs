@@ -233,3 +233,52 @@ test('la demande de recyclage est réservée au formateur, sans prolongation aut
   assert.deepEqual(db.state.trainers[0].qualifications, previous);
   assert.equal((await request(body, { cookie })).statusCode, 422);
 });
+
+test('pilote réservé au projet, à la branche, à la base et aux hôtes attendus',async()=>{
+  const {configuration}=await import('./supabase.mjs');
+  const pilot={...env,VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'v2-reseau-independant',
+    VERCEL_PROJECT_ID:'prj_DUAmyhw9dCGiuCwwZhA9sSM1gYg8',VERCEL_URL:'pilote-vp.vercel.app',
+    VERCEL_BRANCH_URL:'branche-vp.vercel.app',SUPABASE_URL:'https://zsraqxzneghkzaozzuci.supabase.co/',
+    SUPABASE_SERVICE_ROLE_KEY:'serveur.test.local'};
+  assert.ok(configuration(pilot,pilot.VERCEL_URL).pilot);
+  assert.ok(configuration(pilot,pilot.VERCEL_BRANCH_URL).pilot);
+  assert.throws(()=>configuration(pilot,'autre.vercel.app'));
+  for(const opt of [{VERCEL_PROJECT_ID:'autre'},{VERCEL_ENV:'production'},{VERCEL_GIT_COMMIT_REF:'main'},
+    {SUPABASE_URL:'https://autre.supabase.co'},{VP_V2_ENABLED:'0'},{SUPABASE_SERVICE_ROLE_KEY:undefined}]){
+    assert.throws(()=>configuration({...pilot,...opt},pilot.VERCEL_URL));
+  }
+});
+test('les clés serveur restent sur les appels RPC et le rattachement exige un administrateur',async t=>{
+  const db=setup(t);
+  const action={type:'linkTrainer',email:'essaI@example.invalid',name:'Formateur essai'};
+  assert.equal((await request(action)).statusCode,401);
+  assert.equal((await request(action,{cookie})).statusCode,422);
+  assert(!db.calls.includes('vp_v2_link_trainer'));
+  const pilot={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'v2-reseau-independant',
+    VERCEL_PROJECT_ID:'prj_DUAmyhw9dCGiuCwwZhA9sSM1gYg8',VERCEL_URL:'pilote-vp.vercel.app',
+    SUPABASE_URL:'https://zsraqxzneghkzaozzuci.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY:'serveur.test.local'};
+  const previous={...process.env};
+  Object.assign(process.env,pilot);
+  t.after(()=>{for(const key of Object.keys(pilot).filter(k=>!(k in env))){
+    if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];
+  }});
+  let links=0;
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    assert(url.startsWith(pilot.SUPABASE_URL+'/'));
+    if(url.endsWith('/user')){
+      assert.equal(opts.headers.apikey,env.VP_V2_SUPABASE_PUBLISHABLE_KEY);
+      assert.equal(opts.headers.Authorization,'Bearer faux.jeton.local');
+      return Response.json({id:user,email_confirmed_at:'2025-01-01'});
+    }
+    assert.equal(opts.headers.Authorization,'Bearer serveur.test.local');
+    if(url.endsWith('/vp_v2_read'))return Response.json({actor:{role:'admin'},state:db.state,revision:'2'});
+    assert(url.endsWith('/vp_v2_link_trainer'));
+    assert.deepEqual(JSON.parse(opts.body),{p_admin:user,p_name:action.name,p_email:'essai@example.invalid'});
+    return Response.json(++links===1?'linked':'exists');
+  });
+  const headers={host:pilot.VERCEL_URL,origin:'https://'+pilot.VERCEL_URL,cookie};
+  assert.equal((await request(action,headers)).statusCode,200);
+  assert.equal((await request(action,headers)).statusCode,422);
+  assert.equal(links,2);
+});

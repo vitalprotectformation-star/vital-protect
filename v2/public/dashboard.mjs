@@ -14,12 +14,34 @@ const errorBox = '<p class="d-error wide" role="alert"></p>';
 const byDate = (a,b) => (a.date+a.time).localeCompare(b.date+b.time);
 const status = (text,tone='') => `<span class="d-badge ${tone}">${h(text)}</span>`;
 const av = (photo,name) => photo ? `<img class="d-avatar" src="${h(photo)}" alt="">` :
-  `<span class="d-avatar">${h(name.split(/\s+/).slice(0,2).map(p=>p.charAt(0)).join(''))}</span>`;
+  `<span class="d-avatar">${h((name||'').trim().split(/\s+/).slice(0,2).map(p=>p.charAt(0)).join(''))||icon('user')}</span>`;
 const stageDate = d => new Date(d+'T12:00:00Z').toLocaleDateString('fr-FR',{month:'short',timeZone:'Europe/Paris'});
 const fileDate = d => d?.split('-').reverse().join('/') || '—';
 const office = 'espace/';
 const sessions = office+'stages';
 const qualifications = office+'modules';
+const profilePath = office+'profil';
+
+function profileIssues(t) {
+  const issues=[];
+  if((t.name||'').trim().length<2)issues.push('nom public');
+  if(!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test((t.email||'').trim()))issues.push('e-mail professionnel');
+  const phone=(t.phone||'').trim();
+  if(phone&&(!/^[+\d.() \-]+$/.test(phone)||phone.replace(/\D/g,'').length<8))issues.push('téléphone professionnel');
+  if(!(t.city||'').trim())issues.push('ville');
+  if(!/^\d{5}$/.test(String(t.zip??'').trim()))issues.push('code postal');
+  return issues;
+}
+
+// Two calendar dates in Paris, compared at UTC midnight to ignore clock changes.
+function deadline(expiry,date) {
+  const days=(Date.parse(expiry)-Date.parse(date))/86400000;
+  const shortDate=fileDate(expiry);
+  if(days<0)return {days,tone:'red',label:'Expirée le '+shortDate};
+  if(days>60)return {days,tone:'green',label:'Valide jusqu’au '+shortDate};
+  const time=days===0?'aujourd’hui':days===1?'demain':'dans '+days+' jours';
+  return {days,tone:days<=30?'amber':'blue',label:'Expire '+time+' · '+shortDate};
+}
 const lessons = {
   m1:['Identifier les signes de tension dans une situation du quotidien.','Illustrer la différence entre un échange serein et une limite qui doit être posée.','Par deux, travailler la communication et la distance avec un scénario simple.','Qu’est-ce qui a permis de reconnaître la tension plus tôt ?'],
   m2:['Identifier les contraintes de déplacement dans un espace partagé.','Faire observer la posture et les possibilités de retrait dans une situation simulée.','Faire varier un seul paramètre du scénario à la fois, puis inverser les rôles.','À quel moment la personne a-t-elle retrouvé une marge de décision ?'],
@@ -30,8 +52,12 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   const page = Object.hasOwn(pages,route[1]) ? route[1] : 'accueil';
   const date = today();
   const owned = state.stages.filter(s=>s.trainerId===t.id).sort(byDate);
-  const known = MODULES.filter(m=>t.qualifications[m.id]);
+  const known = MODULES.filter(m=>t.qualifications?.[m.id]);
   const active = known.filter(m=>eligible(t,m.id,date));
+  const issues = profileIssues(t);
+  const complete = !issues.length;
+  const deadlines = known.map(m=>({module:m,...deadline(t.qualifications[m.id],date)}))
+    .filter(d=>d.days<=60).sort((a,b)=>a.days-b.days);
   const pending = state.requests.find(r=>r.type==='renewal' && r.trainerId===t.id && r.status==='pending');
   const live = s => ['published','full'].includes(s.status);
   const future = owned.filter(s=>live(s)&&upcoming(s));
@@ -43,6 +69,26 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   const lookup = id=>owned.find(s=>s.id===id);
   const heading = (name,side='') => `<div class="d-head"><h2>${h(name)}</h2>${side}</div>`;
   const renewal = pending ? status('Demande envoyée','green') : known.length ? button('renew','Demander un recyclage','','dark small') : link('devenir','Découvrir les formations');
+  function setup() {
+    if(complete)return '';
+    const fields=new Intl.ListFormat('fr').format(issues.map(label=>'« '+label+' »'));
+    return `<aside class="d-setup" aria-labelledby="d-setup-title">
+      <div><h2 id="d-setup-title">${page==='profil'?'Compléter mon profil':'Profil professionnel incomplet'}</h2>
+      <p>Vérifiez ${issues.length>1?'les champs':'le champ'} ${h(fields)} avant de publier un stage.</p>
+      <p>Vous pouvez déjà préparer vos stages en brouillon.</p></div>
+      ${page==='profil'?'':link(profilePath,'Compléter mon profil '+icon('arrow'),'small')}</aside>`;
+  }
+  function reminders() {
+    if(!deadlines.length)return '';
+    return `<aside class="card d-deadlines" aria-labelledby="d-due-title">
+      <div><h2 id="d-due-title">${icon('clock')} Échéances des habilitations</h2>
+      <ul>${deadlines.map(d=>`<li><strong>${h(d.module.short)}</strong>
+        ${status(d.label,d.tone)}</li>`).join('')}</ul></div>
+      <div>${pending?'<p>Votre demande est en cours de traitement. Les dates restent inchangées jusqu’à validation.</p>'
+        :'<p>Un seul recyclage pour tous vos modules. Chaque habilitation doit couvrir la date du stage.</p>'}
+        ${renewal}</div>
+    </aside>`;
+  }
   function block(s) {
     const m=currentModule(s.module), n=count(s.id);
     const isDraft=s.status==='draft', isFuture=upcoming(s), publicPage=visibleStage(state,s);
@@ -65,14 +111,15 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
     const firstExpiry=active.map(m=>t.qualifications[m.id]).sort()[0];
     const stats=[[future.length,'Stages à venir',sessions],[future.reduce((n,s)=>n+count(s.id),0),'Inscriptions à venir',office+'inscriptions'],[active.length,'Habilitations valides',qualifications]];
     return `<div class="d-stats">${stats.map(([n,label,url])=>`<a href="#/${url}"><strong>${n}</strong><span>${label}</span>${icon('arrow')}</a>`).join('')}</div>
+    ${reminders()}
     <div class="d-columns"><div class="card">${heading('Prochains stages',link(sessions,'Tout voir'))}
     ${future.slice(0,3).map(block).join('') || empty('Aucun stage publié à venir. Créez une date pour la proposer au réseau.')}
     ${drafts.length?link(sessions+'/brouillons',`${drafts.length} brouillon${drafts.length>1?'s':''} à reprendre`):''}</div>
     <aside class="card d-stack"><div class="eyebrow">Mon réseau</div><h2>Mon habilitation</h2>
-      <p>${firstExpiry?'Prochaine échéance le '+dateFr(firstExpiry)+'.':'Aucune habilitation active pour le moment.'}</p>
+      <p>${deadlines.length?'Consultez les dates de validité et les fiches pédagogiques de vos modules.':firstExpiry?'Prochaine échéance le '+dateFr(firstExpiry)+'.':'Aucune habilitation active pour le moment.'}</p>
       ${link(qualifications,'Modules et recyclage '+icon('arrow'))}
-      <hr><h3>Ma fiche publique</h3><p>${t.visible&&active.length?'Les visiteurs peuvent vous retrouver dans l’annuaire.':'Votre fiche n’apparaît pas dans l’annuaire.'}</p>
-      ${t.visible&&active.length?link('formateur/'+t.id,'Voir ma fiche'):link(office+'profil','Modifier mon profil')}
+      <hr><h3>Ma fiche publique</h3><p>${!complete?'Vérifiez vos coordonnées professionnelles avant de partager votre fiche.':t.visible&&active.length?'Les visiteurs peuvent vous retrouver dans l’annuaire.':'Votre fiche n’apparaît pas dans l’annuaire.'}</p>
+      ${complete?(t.visible&&active.length?link('formateur/'+t.id,'Voir ma fiche'):link(profilePath,'Modifier mon profil')):''}
     </aside></div>`;
   }
   function stageList(){
@@ -107,8 +154,8 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       ${['Comprendre','Voir','Pratiquer','Débriefer'].map((v,i)=>`<section><b>0${i+1} &nbsp; ${v}</b><p>${h(lessons[m.id][i])}</p></section>`).join('')}
       <p class="muted">Trame proposée pour préparer l’animation. Utilisez le référentiel validé du module pour le contenu détaillé.</p></article>`;
     return `<div class="d-columns"><div class="card">${heading('Mes habilitations')}
-      ${MODULES.map(mod=>{const exp=t.qualifications[mod.id], ok=eligible(t,mod.id,date);return `<article class="d-cert">
-      ${ok?status('Valide jusqu’au '+fileDate(exp),'green'):exp?status('Expirée le '+fileDate(exp),'red'):status('Non obtenue')}
+      ${MODULES.map(mod=>{const exp=t.qualifications?.[mod.id], ok=eligible(t,mod.id,date), due=exp&&deadline(exp,date);return `<article class="d-cert">
+      ${due?status(due.label,due.tone):status('Non obtenue')}
       <h3>${h(mod.name)}</h3><p>${h(mod.audience)} · Stage de ${mod.duration} h</p>
       ${ok?link(qualifications+'/'+mod.id,'Fiche pédagogique '+icon('arrow')):!exp?link('devenir','Me former'):''}</article>`}).join('')}</div>
       <aside class="card d-stack"><div class="eyebrow">Recyclage obligatoire</div><h2>${money(PRICES.renewal)} tous les 2 ans</h2>
@@ -117,7 +164,7 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       ${renewal}${pending?'<p>Votre demande est en attente de traitement. Vos dates de validité restent inchangées.</p>':''}</aside></div>`;
   }
   function profile(){
-    return `<form class="card d-profile d-stack" id="d-profile">${heading('Mon profil',t.visible&&active.length?link('formateur/'+t.id,'Voir ma fiche'): '')}
+    return `<form class="card d-profile d-stack" id="d-profile">${heading('Mon profil',complete&&t.visible&&active.length?link('formateur/'+t.id,'Voir ma fiche'): '')}
       <div class="row"><div id="d-photo">${av(t.photo,t.name)}</div>
       <label class="field">Photo du profil<input type="file" accept="image/jpeg,image/png,image/webp" id="d-file"></label>${button('clear','Retirer la photo')}</div>
       <div class="form-grid">${field('name','Nom public',t.name,'required maxlength="80"')}${field('email','E-mail professionnel',t.email,'type="email" required maxlength="160"')}
@@ -132,9 +179,9 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       ${errorBox}<button class="btn" type="submit">Enregistrer mon profil</button></form>`;
   }
   const content={accueil:home,stages:stageList,inscriptions:attendees,modules:resources,profil:profile};
-  root.innerHTML=`<section class="wrap d-area"><div class="d-id">${av(t.photo,t.name)}<div><div class="eyebrow">Espace formateur</div><h1>${h(t.name)}</h1></div>${creation}</div>
+  root.innerHTML=`<section class="wrap d-area"><div class="d-id">${av(t.photo,t.name)}<div><div class="eyebrow">Espace formateur</div><h1>${h(t.name||'Mon espace')}</h1></div>${creation}</div>
     <nav class="d-tabs d-main" aria-label="Espace formateur">${Object.entries(pages).map(([id,title])=>`<a href="#/espace${id==='accueil'?'':'/'+id}" ${page===id?'aria-current="page"':''}>${title}</a>`).join('')}</nav>
-    ${content[page]()}</section>`;
+    ${setup()}${content[page]()}</section>`;
   const area=root.querySelector('.d-area');
   const choose=area.querySelector('#d-session');
   if(choose) choose.onchange=()=>{location.hash='#/espace/inscriptions/'+choose.value;};
@@ -174,6 +221,13 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   }
   function renew(){
     if(pending||!known.length)return;
+    if(issues.some(field=>!['ville','code postal'].includes(field))){
+      const box=modal('Demander un recyclage',`<div class="d-dialog">
+        <p>Complétez vos coordonnées professionnelles pour que Vital Protect puisse vous recontacter.</p>
+        ${link(profilePath+'/recyclage','Compléter mon profil','')}</div>`);
+      box.querySelector('a').onclick=closeModal;
+      return;
+    }
     const box=modal('Demander un recyclage',`<form class="d-dialog">
       <p>Forfait de ${money(PRICES.renewal)} pour deux ans après validation. Aucun paiement à cette étape.</p>
       <p><b>${known.map(m=>h(m.short)).join(' · ')}</b></p>
@@ -213,17 +267,18 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       ${s&&live(s)?'<button type="button" class="d-danger">Annuler le stage</button>':''}</div></form>`);
     const form=box.querySelector('.d-dialog'), f=form.elements;
     function preview(){
-      const m=currentModule(f.module.value), exp=t.qualifications[m.id];
+      const m=currentModule(f.module.value), exp=t.qualifications?.[m.id];
       const day=f.date.value||date;
       form.querySelector('#d-program').innerHTML=info(`<b>${h(m.name)} · ${m.duration} h</b><br>${h(m.description)}`);
       const pass=eligible(t,m.id,day)&&(!f.date.value||!f.time.value||upcoming({date:day,time:f.time.value}));
       const hint=form.querySelector('#d-valid');
-      hint.classList.toggle('d-warning',!pass);
-      hint.textContent=!exp?'Habilitation à obtenir pour publier ce module.':
+      hint.classList.toggle('d-warning',!complete||!pass);
+      hint.textContent=!complete?'Complétez votre profil professionnel avant de publier.':
+        !exp?'Habilitation à obtenir pour publier ce module.':
         exp<day?'Cette date dépasse votre habilitation. Demandez un recyclage dans « Mes habilitations ».':
         !pass?'Choisissez une date et une heure à venir.':'Habilitation valide jusqu’au '+fileDate(exp)+'.';
-      if(!pass&&!pinned)hint.textContent+=' Un brouillon reste possible.';
-      form.querySelector('[value="publish"]').disabled=!pass;
+      if((!complete||!pass)&&!pinned)hint.textContent+=' Un brouillon reste possible.';
+      form.querySelector('[value="publish"]').disabled=!complete||!pass;
     }
     preview();
     for(const input of [f.date,f.time,f.module])input.addEventListener('input',preview);
@@ -235,6 +290,11 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
     form.onsubmit=e=>{
       e.preventDefault();
       const status=e.submitter?.value==='draft'?'draft':f.full.checked?'full':'published';
+      if(status!=='draft'&&(!complete||form.querySelector('[value="publish"]').disabled)){
+        preview();
+        form.querySelector('#d-valid').scrollIntoView({block:'nearest'});
+        return;
+      }
       const stage={
         ...(s?{id:s.id}:{}),module:f.module.value,date:f.date.value,time:f.time.value,city:f.city.value.trim(),
         zip:f.zip.value.trim(),address:f.address.value.trim(),price:Number(f.price.value),
@@ -288,7 +348,8 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
         err.textContent='La ville a changé. Indiquez sa nouvelle position ou validez de nouveau pour laisser les coordonnées vides.';return;
       }
       const profile={...data,photo:image,visible:f.visible.checked,lat:data.lat?Number(data.lat):null,lng:data.lng?Number(data.lng):null};
-      save(form,{type:'profile',profile},'Profil mis à jour');
+      const next=route[2]==='recyclage'?qualifications:!complete&&drafts.length?sessions+'/brouillons':null;
+      save(form,{type:'profile',profile},'Profil mis à jour',next);
     };
   }
 }

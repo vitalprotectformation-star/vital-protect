@@ -42,8 +42,14 @@ function contact(o){
 export function snapshot(db,actor){
  const admin=actor.role==='admin',mine=t=>actor.role==='trainer'&&actor.trainerId===t.trainerId
  const stages=db.stages.filter(s=>admin||mine(s)||visibleStage(db,s)).map(s=>({...s,remaining:remaining(db,s)}))
- const trainers=db.trainers.filter(t=>admin||t.id===actor.trainerId||t.visible||stages.some(s=>s.trainerId===t.id)).map(t=>{
+ const directory=t=>t.visible&&MODULES.some(m=>eligible(t,m.id))
+ const trainers=db.trainers.filter(t=>admin||t.id===actor.trainerId||directory(t)||stages.some(s=>s.trainerId===t.id)).map(t=>{
   const {id,name,city,zip,email,phone,bio,photo,visible,lat,lng,qualifications}=t
+  if(!admin&&t.id!==actor.trainerId){
+   const current=Object.fromEntries(Object.entries(qualifications).filter(([m])=>eligible(t,m)))
+   if(!directory(t))return {id,name,visible:false,qualifications:current,email,phone,photo:''}
+   return {id,name,city,zip,email,phone,bio,photo,visible,lat,lng,qualifications:current}
+  }
   return {id,name,city,zip,email,phone,bio,photo,visible,lat,lng,qualifications}
  })
  return {trainers,stages,registrations:db.registrations.filter(r=>admin||stages.some(s=>s.id===r.stageId&&mine(s))),requests:db.requests.filter(r=>admin||mine(r))}
@@ -67,11 +73,15 @@ export function act(db,a,actor){
   must(t&&a.stage,'Accès formateur requis.')
   const s=a.stage,old=s.id&&db.stages.find(q=>q.id===s.id&&q.trainerId===t.id)
   must(!s.id||old,'Stage introuvable.')
-  if(old&&s.status==='cancelled'){old.status='cancelled';return {id:old.id}}
+  if(old&&s.status==='cancelled'){
+   must(old.status!=='draft','Ce brouillon n’a pas été publié.')
+   old.status='cancelled';return {id:old.id}
+  }
   must(!old||old.status!=='cancelled','Ce stage est annulé.')
   must(hasModule(s.module)&&['draft','full','published'].includes(s.status),'Module ou statut invalide.')
   must(isDate(s.date)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time),'Vérifiez la date et l’heure.')
   if(s.status!=='draft'){
+   contact(t);place(t)
    must(upcoming(s),'La date doit être à venir.')
    must(eligible(t,s.module,s.date),'Habilitation à renouveler avant cette date. Enregistrez un brouillon.')
   }
@@ -117,9 +127,19 @@ export function act(db,a,actor){
   must(admin&&r,'Demande non accessible.')
   r.status='processed';return {id:r.id}
  }
+ case 'renew':{
+  const r=db.requests.find(q=>q.id===a.id&&q.type==='renewal'&&q.status==='pending')
+  const target=r&&db.trainers.find(t=>t.id===r.trainerId)
+  must(admin&&target,'Demande non accessible ou déjà traitée.')
+  must(r.modules.length&&r.modules.every(m=>hasModule(m)&&target.qualifications[m]),'Les habilitations ont changé. Vérifiez le dossier.')
+  const until=addYears(today(),PRICES.years)
+  for(const m of r.modules)target.qualifications[m]=until
+  Object.assign(r,{status:'processed',renewedAt:createdAt,until})
+  return {id:r.id}
+ }
  case 'qualify':{
   const target=db.trainers.find(q=>q.id===a.trainerId)
-  must(admin&&target&&hasModule(a.module)&&(!a.until||isDate(a.until)),'Habilitation non modifiable.')
+  must(admin&&target&&hasModule(a.module)&&(a.until===''||a.until===addYears(today(),PRICES.years)),'Habilitation non modifiable.')
   if(a.until)target.qualifications[a.module]=a.until;else delete target.qualifications[a.module]
   return {id:target.id}
  }

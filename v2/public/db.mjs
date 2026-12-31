@@ -6,17 +6,30 @@ const key='vp-reseau-maquette-2'
 const guest={role:'guest'}
 export let actor=guest, state, selected='vp0'
 let volatileDB, local=true
-try{selected=sessionStorage.getItem('vp-trainer')||selected;localStorage.getItem(key)}catch{local=false}
+if(demo)try{selected=sessionStorage.getItem('vp-trainer')||selected;localStorage.getItem(key)}catch{local=false}
 function read(){
  if(!local)return volatileDB??=seed()
  const raw=localStorage.getItem(key)
  if(raw)return JSON.parse(raw)
  let s=seed();localStorage.setItem(key,JSON.stringify(s));return s
 }
+let sessionVersion=0
 async function remote(action){
+ const version=sessionVersion
  const res=await fetch('/api/reseau',{method:action?'POST':'GET',credentials:'same-origin',cache:'no-store',...(action?{body:JSON.stringify(action),headers:{'content-type':'application/json'}}:{})})
- const data=await res.json().catch(()=>({}))
+ if(!res.headers.get('content-type')?.includes('application/json'))throw new Error('Accès à la version pilote interrompu. Rechargez la page pour rétablir votre accès Vercel.')
+ const data=await res.json()
+ if(version!==sessionVersion)throw Object.assign(new Error('Session modifiée.'),{sessionExpired:true})
+ if([401,403].includes(res.status)){
+  sessionVersion++
+  actor=guest;state={trainers:[],stages:[],registrations:[],requests:[]}
+  if(action?.type!=='login'){
+   window.dispatchEvent(new Event('vp-session-expired'))
+   throw Object.assign(new Error('Session terminée.'),{sessionExpired:true})
+  }
+ }
  if(!res.ok||!data.state||!data.actor)throw new Error(data.error||'Le service est momentanément indisponible.')
+ if(action?.type==='login'||action?.type==='logout')sessionVersion++
  actor=data.actor;state=data.state;return {id:data.id}
 }
 export function choose(id){if(!demo)return;selected=id;try{sessionStorage.setItem('vp-trainer',id)}catch{}}

@@ -62,6 +62,17 @@ async function processRequest(req, res, db) {
   if (action?.type === 'login') res.setHeader('Set-Cookie', cookie('', 0));
   const login = action?.type === 'login' ? await db.login(action.email, action.password) : null;
   if (login) token = login.token;
+  if (login) {
+    try {
+      const { state, actor } = await db.read(await db.identity(token));
+      const view = snapshot(state, actor);
+      res.setHeader('Set-Cookie', cookie(token, login.maxAge));
+      return { actor, state: view };
+    } catch (error) {
+      await db.logout(token).catch(() => {});
+      throw error;
+    }
+  }
   const userId = token === null ? null : await db.identity(token);
   const write = action && !login && action.type !== 'logout';
   if (write && !userId && !['register', 'request'].includes(action.type)) {
@@ -71,10 +82,12 @@ async function processRequest(req, res, db) {
   for (let i = 0; i < MAX_ATTEMPTS; i++) {
     const row = await db.read(userId);
     const { state, actor } = row;
-    if (!write) {
-      const view = snapshot(state, actor);
-      if (login) res.setHeader('Set-Cookie', cookie(token, login.maxAge));
-      return { actor, state: view };
+    if (!write) return { actor, state: snapshot(state, actor) };
+    if (action.type === 'linkTrainer') {
+      if (actor.role !== 'admin') throw new HttpError(422, 'Accès administrateur requis.');
+      await db.linkTrainer(userId, action.email, action.name);
+      const next = await db.read(userId);
+      return { actor: next.actor, state: snapshot(next.state, next.actor) };
     }
     original ??= actor;
     if (actor.role !== original.role || actor.trainerId !== original.trainerId) {
@@ -100,7 +113,7 @@ export default async function handler(req, res) {
   res.setHeader('Vary', 'Cookie, Origin');
   let trusted = false;
   try {
-    const config = configuration(process.env);
+    const config = configuration(process.env, req.headers.host);
     checkRequest(req, config);
     trusted = true;
     const data = await processRequest(req, res, supabase(config));

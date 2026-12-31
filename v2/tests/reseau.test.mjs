@@ -57,3 +57,34 @@ test('année bissextile et tarifs',()=>{
  assert.equal(addYears('2028-02-29',2),'2030-02-28')
  assert.deepEqual(PRICES.training,[0,490,590,690]);assert.equal(PRICES.renewal,249)
 })
+test('fiche incomplète et brouillon restent privés même lors d’une annulation',()=>{
+ const db=seed(),t=db.trainers[0]
+ db.stages=[];db.registrations=[]
+ t.visible=false;t.city='';t.zip='';t.email=''
+ const stage={...seed().stages[0],id:undefined}
+ const submit=status=>act(db,{type:'stage',stage:{...stage,status}},actor)
+ const {id}=submit('draft')
+ assert.throws(()=>submit('published'))
+ assert.throws(()=>act(db,{type:'stage',stage:{id,status:'cancelled'}},actor))
+ assert.equal(snapshot(db,guest).stages.length,0)
+ assert(!snapshot(db,guest).trainers.find(u=>u.id===t.id))
+})
+test('un recyclage validé couvre tous les modules du dossier, une seule fois',()=>{
+ const db=seed(),t=db.trainers[0]
+ const {id}=act(db,{type:'request',request:{type:'renewal'}},actor)
+ const renew={type:'renew',id}
+ assert.throws(()=>act(db,renew,actor))
+ assert.throws(()=>act(db,{type:'qualify',module:'pro',trainerId:t.id,until:'2099-01-01'},admin))
+ act(db,renew,admin)
+ assert.equal(db.requests[0].status,'processed')
+ assert.deepEqual(Object.values(t.qualifications),Array(3).fill(addYears(today(),2)))
+ assert.throws(()=>act(db,renew,admin))
+})
+test('un recyclage en attente ne peut pas rétablir un module retiré',()=>{
+ const db=seed(),t=db.trainers[0]
+ const {id}=act(db,{type:'request',request:{type:'renewal'}},actor)
+ act(db,{type:'qualify',trainerId:t.id,module:'m1',until:''},admin)
+ assert.throws(()=>act(db,{type:'renew',id},admin))
+ assert.equal(db.requests[0].status,'pending')
+ assert(!t.qualifications.m1)
+})

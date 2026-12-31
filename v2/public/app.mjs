@@ -1,4 +1,4 @@
-import {MODULES,eligible,today,upcoming,remaining,PRICES,addYears} from './model.mjs'
+import {MODULES,eligible,today,visibleStage,upcoming,remaining,PRICES,addYears} from './model.mjs'
 import {esc,dateFr,money,icon,share,toast,modal,closeModal} from './ui.mjs'
 import {actor,state,run,choose,selected,refresh,reset,demo} from './db.mjs'
 import {dashboard} from './dashboard.mjs'
@@ -14,7 +14,7 @@ const address=t=>`${esc(t.city)} (${esc(t.zip.slice(0,2))})`
 const goTo=(name,id)=>`#/${name}/${encodeURIComponent(id)}`
 const routes=()=>location.hash.replace(/^#\/?/,'').split('/').map(x=>{try{return decodeURIComponent(x)}catch{return ''}})
 const normalize=v=>String(v||'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
-const upcomingStages=()=>state.stages.filter(s=>['published','full'].includes(s.status)&&upcoming(s)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time))
+const upcomingStages=()=>state.stages.filter(s=>['published','full'].includes(s.status)&&visibleStage(state,s)&&upcoming(s)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time))
 const img=(file,alt='',cls='')=>`<img src="images/${file}" alt="${esc(alt)}" class="${cls}">`
 function header(page){
  $('#site-header').innerHTML=`<div class="wrap bar">${logo}<nav id="links">${nav.map(([key,l])=>`<a href="#/${key}" ${key===page?'aria-current="page"':''}>${l}</a>`).join('')}</nav>
@@ -25,6 +25,9 @@ function header(page){
  if(demo){
   $('#banner').hidden=false
   $('#banner').innerHTML=`<div class="wrap demo"><span>Version de test <span>· Données fictives, enregistrées dans ce navigateur</span></span><button data-cmd="demo">Tester les rôles ${icon('down')}</button></div>`
+ }else{
+  $('#banner').hidden=false
+  $('#banner').innerHTML=`<div class="wrap demo pilot"><span>Version pilote <span>· Données partagées · Aucun paiement en ligne</span></span>${actor.role==='guest'?'<a href="#/espace">Connexion</a>':'<button data-cmd="logout">Déconnexion</button>'}</div>`
  }
 }
 function hero(){
@@ -74,7 +77,7 @@ function profile(t){
  <h2 class="mid">Stages à venir</h2>${cards(s)}</div>`
 }
 function stage(s){
- if(!s||s.status==='draft')return missing()
+ if(!s||!visibleStage(state,s))return missing()
  const m=getMod(s.module),t=byId(s.trainerId),left=remaining(state,s),closed=s.status==='cancelled'?'Stage annulé':!upcoming(s)?'Inscriptions closes':!left?'Stage complet':''
  return `<div class="wrap section"><div class="above">${btn('stages','Retour à l’agenda','text reverse','back')}${shareBtn()}</div>
  <div class="detail"><article><div class="eyebrow">${m.short} · ${m.audience}</div><h1>${m.name.split(' · ')[0]}</h1>
@@ -131,9 +134,59 @@ function demoDialog(){
 function admin(){
  const types={training:'Formation initiale',renewal:'Recyclage',enterprise:'Entreprise',contact:'Message'}
  const open=state.requests.filter(q=>q.status==='pending').reverse()
- root.innerHTML=`<div class="wrap section">${pageTitle('Administration','Suivi du réseau','Examinez les demandes et mettez à jour les habilitations après validation pédagogique.')}
- <h2>Demandes en attente (${open.length})</h2><div class="stack mid">${open.length?open.map(q=>`<article class="card admin-card"><div class="eyebrow">${types[q.type]} ${q.type==='training'?' · '+money(PRICES.training[q.modules.length]):q.type==='renewal'?' · '+money(PRICES.renewal):''}</div><h3>${esc(q.name)} · ${esc(q.city)}</h3><p>${esc(q.email)} ${esc(q.phone)}</p><p>${q.modules.map(x=>getMod(x)?.short).join(' · ')}</p><p>${esc(q.message)}</p><div class="row">${q.trainerId?`<button class="btn small" data-cmd="qualify" data-id="${esc(q.trainerId)}">Habilitations</button>`:''}<button class="btn secondary small" data-cmd="process" data-id="${esc(q.id)}">Marquer comme traitée</button></div></article>`).join(''):'<p class="muted">Aucune demande en attente.</p>'}</div>
- <h2 class="mid">Habilitations des formateurs</h2>${state.trainers.map(t=>`<div class="adminrow"><div><h3>${esc(t.name)} · ${esc(t.city)}</h3><small>${MODULES.filter(m=>eligible(t,m.id)).map(m=>m.short+' jusqu’au '+esc(t.qualifications[m.id].split('-').reverse().join('/'))).join(' • ')||'Aucune habilitation active'}</small></div><button class="btn small secondary" data-cmd="qualify" data-id="${esc(t.id)}">Gérer</button></div>`).join('')}</div>`
+ const closed=state.requests.filter(q=>q.status==='processed').reverse()
+ const stages=upcomingStages()
+ const total=state.registrations.filter(r=>r.status==='confirmed'&&stages.some(s=>s.id===r.stageId)).length
+ const stats=[[state.trainers.length,'Formateurs rattachés','members'],[stages.length,'Stages à venir','events'],[total,'Inscrits à venir','events']]
+ function item(q){
+  const fee=q.type==='training'?PRICES.training[q.modules.length]:q.type==='renewal'?PRICES.renewal:0
+  return `<article class="card admin-card">
+   <div class="eyebrow">${types[q.type]}${fee?' · '+money(fee):''}</div>
+   <h3>${esc(q.name)}${q.city?' · '+esc(q.city):''}</h3>
+   <p>${esc(q.email)} ${esc(q.phone)}</p>
+   ${q.modules.length?`<p>${q.modules.map(x=>getMod(x)?.short).join(' · ')}</p>`:''}
+   ${q.message?`<p>${esc(q.message)}</p>`:''}
+   ${q.until?`<p>Recyclage validé jusqu’au ${dateFr(q.until)}.</p>`:''}
+   ${q.status==='pending'?`<div class="row">
+    ${q.type==='renewal'?`<button class="btn small" data-cmd="renew" data-id="${esc(q.id)}">Valider le recyclage</button>`:''}
+    ${!demo&&q.type==='training'?`<button class="btn small" data-cmd="linkTrainer" data-id="${esc(q.id)}">Rattacher ce candidat</button>`:''}
+    ${q.trainerId?`<button class="btn small" data-cmd="qualify" data-id="${esc(q.trainerId)}">Habilitations</button>`:''}
+    <button class="btn secondary small" data-cmd="process" data-id="${esc(q.id)}">Marquer comme traitée</button></div>`:''}
+   </article>`
+ }
+ function member(t){
+  const dates=MODULES.filter(m=>t.qualifications[m.id]).map(m=>m.short+(eligible(t,m.id)?' jusqu’au ':' expiré le ')+esc(t.qualifications[m.id].split('-').reverse().join('/')))
+  return `<div class="adminrow"><div><h3>${esc(t.name)}${t.city?' · '+esc(t.city):''}</h3><small>${dates.join(' • ')||'Aucune habilitation active'}</small></div>
+   <button class="btn small secondary" data-cmd="qualify" data-id="${esc(t.id)}">Gérer</button></div>`
+ }
+ root.innerHTML=`<div class="wrap section">
+ ${pageTitle('Administration','Suivi du réseau','Examinez les demandes et mettez à jour les habilitations après validation pédagogique.')}
+ <div class="d-stats">${stats.map(([value,label,anchor])=>`<a href="#/admin/${anchor}"><strong>${value}</strong>${icon('down')}<span>${label}</span></a>`).join('')}</div>
+ ${demo?'':'<div class="row"><button class="btn" data-cmd="linkTrainer">Rattacher un formateur</button><small>Compte Vital Protect confirmé requis.</small></div>'}
+ <h2 class="mid">Demandes en attente (${open.length})</h2>
+ <div class="stack">${open.length?open.map(item).join(''):'<p class="muted">Aucune demande en attente.</p>'}</div>
+ ${closed.length?`<details class="mid"><summary>Demandes traitées (${closed.length})</summary><div class="stack mid">${closed.map(item).join('')}</div></details>`:''}
+ <h2 class="mid" id="members">Habilitations des formateurs</h2>
+ ${state.trainers.length?state.trainers.map(member).join(''):'<p class="notice">Rattachez un premier formateur avec l’adresse de son compte. Vous pourrez ensuite valider les modules qu’il est autorisé à enseigner.</p>'}
+ <h2 class="mid" id="events">Stages du réseau</h2>
+ ${stages.length?stages.map(s=>`<div class="adminrow"><div><h3>${esc(s.city)} · ${getMod(s.module).short}</h3>
+ <small>${dateFr(s.date)} · ${esc(byId(s.trainerId).name)} · ${state.registrations.filter(r=>r.status==='confirmed'&&r.stageId===s.id).length} / ${s.capacity} inscrits</small></div>${btn('stage/'+s.id,'Voir le stage','small secondary')}</div>`).join(''):'<p class="muted">Les prochains stages apparaîtront ici dès leur publication.</p>'}</div>`
+ const anchor=routes()[1]
+ if(['members','events'].includes(anchor))$('#'+anchor).scrollIntoView()
+}
+function linkTrainer(id){
+ const q=state.requests.find(r=>r.id===id&&r.type==='training')
+ const d=modal('Rattacher un formateur',`<p>Vérifiez l’identité du formateur et l’adresse de son compte Vital Protect confirmé. Il pourra compléter sa fiche et préparer des stages. Vous validerez chaque module séparément.</p>
+ <form class="stack"><label class="field">Nom et prénom<input name="name" required minlength="2" maxlength="100" value="${esc(q?.name)}" autocomplete="off"></label>
+ <label class="field">Adresse e-mail du compte<input name="email" type="email" required maxlength="180" value="${esc(q?.email)}" autocomplete="off"></label>
+ <p class="notice">La fiche sera masquée par défaut. Aucun e-mail ne sera envoyé.</p><p class="err" role="alert"></p><button class="btn">Confirmer le rattachement</button></form>`)
+ submit(d,async data=>{await run({type:'linkTrainer',...data});closeModal();await render();toast('Formateur rattaché. Vous pouvez gérer ses habilitations.')})
+}
+function renew(id){
+ const q=state.requests.find(r=>r.id===id&&r.type==='renewal')
+ if(!q)return
+ const d=modal('Valider le recyclage',`<p>Confirmez que ${esc(q.name)} a suivi et validé le recyclage pour les modules suivants.</p><ul>${q.modules.map(m=>`<li>${esc(getMod(m).name)}</li>`).join('')}</ul><p class="notice">Nouvelle échéance commune le ${dateFr(addYears(today(),PRICES.years))}. La demande sera classée. Aucun paiement ne sera déclenché.</p><form class="stack"><p class="err" role="alert"></p><button class="btn">Confirmer pour deux ans</button></form>`)
+ submit(d,async()=>{await run({type:'renew',id});closeModal();await render();toast('Recyclage validé pour deux ans.')})
 }
 function qualify(id){
  const t=byId(id)
@@ -144,7 +197,7 @@ function qualify(id){
  submit(d,async data=>{await run({type:'qualify',trainerId:id,module:data.module,until:data.choice==='yes'?addYears(today(),PRICES.years):''});closeModal();await render();toast('Habilitation mise à jour.')})
 }
 function login(){
- root.innerHTML=`<div class="wrap section"><div class="card login"><h2>Accès au réseau</h2><form class="stack"><label class="field">Adresse e-mail<input name="email" type="email" required autocomplete="username"></label><label class="field">Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><p role="alert" class="err"></p><button class="btn">Se connecter</button></form></div></div>`
+ root.innerHTML=`<div class="wrap section"><div class="card login"><h2>Accès au réseau</h2><p>Utilisez les identifiants de votre compte Vital Protect rattaché au réseau.</p><form class="stack"><label class="field">Adresse e-mail<input name="email" type="email" required autocomplete="username"></label><label class="field">Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><p role="alert" class="err"></p><button class="btn">Se connecter</button></form></div></div>`
  submit(root,async data=>{await run({type:'login',...data});location.hash=actor.role==='admin'?'/admin':'/espace';await render()})
 }
 function missing(){return `<div class="wrap section">${pageTitle('Vital Protect','Fiche indisponible','Cette fiche est introuvable ou n’est plus ouverte au public.')}${btn('stages','Voir les stages')}</div>`}
@@ -157,9 +210,15 @@ document.addEventListener('click',async e=>{
   if(cmd==='reserve')enquiry('register',[],state.stages.find(s=>s.id===id))
   if(cmd==='contact'||cmd==='enterprise')enquiry(cmd,cmd==='enterprise'?['pro']:[])
   if(cmd==='done')closeModal()
-  if(cmd==='logout'){await run({type:'logout'});location.hash='/';await render()}
+  if(cmd==='logout'){
+   clearPrivateView()
+   try{await run({type:'logout'});location.hash='/';await render()}
+   catch(err){if(!err.sessionExpired){root.innerHTML='<div class="wrap section">Déconnexion non confirmée. <button class="btn" data-cmd="logout">Réessayer</button></div>'}}
+  }
   if(cmd==='process'){await run({type:'process',id});await render();toast('Demande traitée.')}
-  if(cmd==='qualify')qualify(id)
+  if(cmd==='linkTrainer'&&!demo&&actor.role==='admin')linkTrainer(id)
+  if(cmd==='renew'&&actor.role==='admin')renew(id)
+  if(cmd==='qualify'&&actor.role==='admin')qualify(id)
   if(cmd==='reset'&&demo)modal('Réinitialiser les essais ?',`<p>Les changements locaux seront remplacés par les exemples de départ.</p><button class="btn" data-cmd="reset-ok">Réinitialiser les essais</button>`)
   if(cmd==='reset-ok'&&demo){closeModal();reset();location.hash='/';await render()}
  }catch(err){toast(err.message)}
@@ -194,11 +253,20 @@ async function render(){
    case 'admin':admin();break
    default:root.innerHTML=missing()
   }
- }catch(err){console.error(err);root.innerHTML=`<section class="wrap section"><h2>Ouverture impossible</h2><p>${esc(err.message)}</p><button class="btn mid" type="button" id="retry">Réessayer</button></section>`;$('#retry').onclick=()=>render()}
+ }catch(err){if(n!==seq||err.sessionExpired)return;root.innerHTML=`<section class="wrap section"><h2>Ouverture impossible</h2><p>${esc(err.message)}</p><button class="btn mid" type="button" id="retry">Réessayer</button></section>`;$('#retry').onclick=()=>render()}
 }
 const oldRoutes={'stage':'stages','methode':'methode','devenir-formateur':'devenir','entreprises':'entreprises','contact':'contact','formateur-login':'espace','formateur-stages':'espace/stages','admin':'admin'}
 const oldPath=location.pathname.split('/').pop().replace(/\.html$/,'')
 if(Object.hasOwn(oldRoutes,oldPath)&&!location.hash.startsWith('#/'))history.replaceState(null,'','/#/'+oldRoutes[oldPath])
+function clearPrivateView(){
+ ++seq;closeModal();$('#pop').replaceChildren();$('#toast').hidden=true;$('#toast').textContent=''
+ root.replaceChildren();root.onclick=null
+}
+window.addEventListener('vp-session-expired',()=>{
+ clearPrivateView();header('espace')
+ if(location.hash!=='#/espace')history.replaceState(null,'','#/espace')
+ login();root.querySelector('.err').textContent='Session terminée. Reconnectez-vous pour continuer.'
+})
 window.addEventListener('hashchange',()=>{closeModal();window.scrollTo(0,0);render()})
 window.addEventListener('storage',()=>{if(demo&&!$('#pop').open)render()})
 render()

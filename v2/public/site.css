@@ -200,7 +200,7 @@ dialog>p{margin:0 0 18px;color:var(--muted)}
 }
 @media(max-width:710px){
 .wrap{width:90%}.section{padding-block:32px 46px}
-.demo{font-size:11px}.demo>span>span{display:none}.demo>span:after{content:' · locale'}.demo button{font-size:11px}
+.demo{font-size:11px}.demo>span>span{display:none}.demo:not(.pilot)>span:after{content:' · locale'}.pilot>span:after{content:' · données partagées'}.demo button{font-size:11px}
 .bar{height:66px;gap:9px}.brand>span{width:39px;height:39px}.brand{gap:6px}.brand b{font-size:14px}.brand b span{font-size:12px}
 .account{padding:9px 11px;font-size:12px;gap:7px}.menu{width:30px}.account svg{width:16px}
 .hero picture{inset:0}.hero picture img{object-position:50% 28%}
@@ -222,3 +222,7 @@ dialog{padding:16px;border-radius:14px}.top-pop h2{font-size:21px}
 }
 @media(max-width:380px){.hero .btn{width:100%}.hero-copy{padding-top:135px}.hero .row{gap:8px}.account{font-size:11px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+.admin-card,.adminrow>div{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.admin-card{width:100%}
+#members,#events{scroll-margin-top:94px}
+.login>p{margin-bottom:20px}

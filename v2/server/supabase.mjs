@@ -1,6 +1,9 @@
-// Ce module reste côté serveur. Les paramètres du site historique ne servent
-// jamais à construire une URL ni à fournir une clé de repli.
-const EXCLUDED_PROJECT = 'zsraqxzneghkzaozzuci';
+// Le pilote privé n'est autorisé que sur cette branche de ce projet.
+const PILOT_PROJECT = 'zsraqxzneghkzaozzuci';
+const PILOT_VERCEL = 'prj_DUAmyhw9dCGiuCwwZhA9sSM1gYg8';
+export const isPilot = env => env.VP_V2_ENABLED === '1' &&
+  env.VERCEL_ENV === 'preview' && env.VERCEL_PROJECT_ID === PILOT_VERCEL &&
+  env.VERCEL_GIT_COMMIT_REF === 'v2-reseau-independant';
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const unavailable = 'Le service est temporairement indisponible. Réessayez plus tard.';
 const invalidSession = 'Session expirée. Veuillez vous reconnecter.';
@@ -12,8 +15,22 @@ export class HttpError extends Error {
   }
 }
 
-export function configuration(env) {
-  if (env.VP_V2_ENABLED !== '1' || env.VERCEL_ENV === 'preview') {
+export function configuration(env, requestHost) {
+  if (isPilot(env)) {
+    const base = 'https://' + PILOT_PROJECT + '.supabase.co';
+    const secret = env.SUPABASE_SERVICE_ROLE_KEY;
+    const publishable = env.VP_V2_SUPABASE_PUBLISHABLE_KEY;
+    const host = requestHost?.toLowerCase();
+    if (!host || ![env.VERCEL_URL, env.VERCEL_BRANCH_URL].includes(host) ||
+        !/^[a-z0-9-]+\.vercel\.app$/.test(host)) throw new HttpError(403, 'Origine refusée.');
+    if (env.SUPABASE_URL?.trim().replace(/\/$/, '') !== base ||
+        !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishable) ||
+        !(/^sb_secret_[A-Za-z0-9_-]+$/.test(secret) || validSession(secret))) {
+      throw new HttpError(503, unavailable);
+    }
+    return { origin: 'https://' + host, host, base, secret, publishable, pilot: true };
+  }
+  if (env.VP_V2_ENABLED !== '1' || !['development', 'test'].includes(env.VERCEL_ENV)) {
     throw new HttpError(404, 'Service indisponible.');
   }
   const ref = env.VP_V2_SUPABASE_REF || '';
@@ -23,7 +40,7 @@ export function configuration(env) {
   const site = URL.canParse(origin) ? new URL(origin) : null;
   const legacyUrls = [env.SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_URL, env.VITE_SUPABASE_URL];
   if (!site || site.protocol !== 'https:' || site.origin !== origin ||
-      !/^[a-z]{20}$/.test(ref) || ref === EXCLUDED_PROJECT ||
+      !/^[a-z]{20}$/.test(ref) || ref === PILOT_PROJECT ||
       legacyUrls.some(url => url && url.toLowerCase().includes(ref)) ||
       !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishable) ||
       !/^sb_secret_[A-Za-z0-9_-]+$/.test(secret) ||
@@ -38,11 +55,12 @@ export function validSession(value) {
     /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
 }
 
-// Les seules destinations sont les routes Auth et les deux RPC du projet V2.
+// Les seules destinations sont les routes Auth et les RPC du projet V2.
 // La clé secrète sert uniquement pour PostgREST, jamais pour la connexion.
 export function supabase(config) {
   async function call(path, { body, token, rpc = false } = {}) {
     const headers = { apikey: rpc ? config.secret : config.publishable, Accept: 'application/json' };
+    if (rpc && config.pilot && validSession(config.secret)) headers.Authorization = 'Bearer ' + config.secret;
     if (token) headers.Authorization = 'Bearer ' + token;
     if (body) headers['Content-Type'] = 'application/json';
     const res = await fetch(config.base + path, {
@@ -65,6 +83,21 @@ export function supabase(config) {
   }
 
   return {
+    async linkTrainer(userId, email, name) {
+      if (!config.pilot) throw new HttpError(422, 'Rattachement non activé.');
+      if (typeof email !== 'string' || email.length > 180 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email.trim()) ||
+          typeof name !== 'string' || name.trim().length < 2 || name.length > 100 || /[\x00-\x1f]/.test(name)) {
+        throw new HttpError(422, 'Vérifiez le nom et l’adresse du compte.');
+      }
+      const result = await call('/rest/v1/rpc/vp_v2_link_trainer', {
+        rpc: true, body: { p_admin: userId, p_email: email.trim().toLowerCase(), p_name: name.trim() }
+      });
+      if (result === 'forbidden') throw new HttpError(403, 'Accès administrateur requis.');
+      if (result === 'exists') throw new HttpError(422, 'Ce formateur fait déjà partie du réseau.');
+      if (result === 'unavailable') throw new HttpError(422, 'Aucun compte confirmé disponible à cette adresse. Vérifiez le compte Vital Protect.');
+      if (result !== 'linked') throw new HttpError(503, unavailable);
+    },
+
     async login(email, password) {
       if (typeof email !== 'string' || !email.trim() || email.length > 254 ||
           typeof password !== 'string' || !password || password.length > 1024) {
