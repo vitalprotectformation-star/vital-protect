@@ -181,6 +181,7 @@ export function supabase(config) {
       if (!userId && role !== 'guest' ||
           userId && role !== 'admin' && !(role === 'trainer' && UUID.test(trainerId)) ||
           !/^\d+$/.test(row.revision) ||
+          (row.state?.sessions !== undefined && !Array.isArray(row.state.sessions)) ||
           !['trainers', 'stages', 'registrations', 'requests'].every(key => Array.isArray(row.state?.[key]))) {
         throw new HttpError(503, unavailable);
       }

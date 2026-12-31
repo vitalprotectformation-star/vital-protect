@@ -2,8 +2,8 @@ import {activation} from './activation.mjs'
 import {admin} from './admin.mjs'
 import {downloadEvent} from './calendrier.mjs'
 import {home,method,enterprise,contactPage,programme,gallery,titles} from './vitrine.mjs'
-import {trainerPage} from './formation.mjs'
-import {MODULES,eligible,today,visibleStage,upcoming,remaining,PRICES,addYears} from './model.mjs'
+import {trainerPage,setupTraining} from './formation.mjs'
+import {MODULES,sessionPrice,eligible,today,visibleStage,upcoming,remaining,PRICES,addYears} from './model.mjs'
 import {esc,dateFr,money,icon,share,toast,modal,closeModal} from './ui.mjs'
 import {actor,state,run,choose,selected,refresh,reset,demo} from './db.mjs'
 import {dashboard} from './dashboard.mjs'
@@ -138,11 +138,12 @@ function demand(id){
  })
 }
 function enquiry(type,mods=[],s){
+ const preferred=type==='training'&&s
  const isReg=type==='register',organizer=isReg?byId(s.trainerId):null
- const info=type==='enterprise'?'Précisez le secteur d’activité, le nombre de participants et la période souhaitée dans votre message.':isReg?`${esc(s.city)} · ${dateFr(s.date)} · ${esc(s.time)}<br>${getMod(s.module).short} · ${s.price?money(s.price)+' à régler à '+esc(organizer.name):'Stage gratuit'}`:type==='training'?`${mods.map(id=>getMod(id).short).join(' · ')}<br>Formation initiale · ${money(PRICES.training[mods.length])}`:'Votre message sera disponible dans l’espace de l’équipe Vital Protect.'
+ const info=type==='enterprise'?'Précisez le secteur d’activité, le nombre de participants et la période souhaitée dans votre message.':isReg?`${esc(s.city)} · ${dateFr(s.date)} · ${esc(s.time)}<br>${getMod(s.module).short} · ${s.price?money(s.price)+' à régler à '+esc(organizer.name):'Stage gratuit'}`:type==='training'?`${mods.map(id=>getMod(id).short).join(' · ')}<br>Formation initiale · ${money(preferred?sessionPrice(s,mods):PRICES.training[mods.length])}${preferred?`<br><b>${esc(s.city)} · ${dateFr(s.date)} à ${esc(s.time)}</b><br>Fin le ${dateFr(s.endDate)} à ${esc(s.endTime)}. La place reste à confirmer par Vital Protect.`:''}`:'Votre message sera disponible dans l’espace de l’équipe Vital Protect.'
  const d=modal(({training:'Ma candidature',contact:'Contacter Vital Protect',enterprise:'Un stage pour mon équipe',register:'Réserver une place'})[type],`<p>${info}</p>${demo?'<p class="notice">Test local uniquement. Utilisez des coordonnées fictives. Aucun e-mail ni paiement.</p>':''}<form class="form-grid" autocomplete="off">${fields(!isReg)}<p class="wide muted">${isReg?'Une place par personne. Vos coordonnées seront accessibles à l’organisateur et à Vital Protect pour le suivi du stage.':'Aucun paiement à cette étape. Vital Protect traitera votre demande.'}</p><p role="alert" class="err wide"></p><button class="btn wide">${isReg?'Confirmer mon inscription':'Envoyer ma demande'}</button></form>`)
  submit(d,async data=>{
-  await run(isReg?{type:'register',stageId:s.id,...data}:{type:'request',request:{type,...data,modules:mods}})
+  await run(isReg?{type:'register',stageId:s.id,...data}:{type:'request',request:{type,...data,modules:mods,...(preferred?{sessionId:s.id,expectedPrice:sessionPrice(s,mods)}:{})}})
   await render()
   const msg=isReg?`<p>Votre place est réservée. Conservez ces informations pour le jour du stage.</p>
    <div class="vp-receipt">
@@ -152,6 +153,7 @@ function enquiry(type,mods=[],s){
    <p>${icon('user')}${esc(organizer.name)} · ${s.price?money(s.price)+' à régler directement':'Gratuit'}</p></div>
    <p>Aucun e-mail automatique n’est envoyé. En cas de changement, contactez directement le formateur.</p>
    <div class="row vp-receipt-actions">${contactLinks(organizer)}<button type="button" class="btn small secondary" data-cmd="calendar" data-id="${esc(s.id)}">${icon('calendar')} Ajouter à mon agenda</button></div>`:
+   preferred?`<p>Votre candidature pour la session à ${esc(s.city)} du ${dateFr(s.date)} a bien été reçue. L’équipe doit encore confirmer votre place.</p>`:
    '<p>Votre demande a bien été enregistrée. L’équipe Vital Protect pourra vous recontacter avec les coordonnées indiquées.</p>'
   modal(isReg?'Inscription enregistrée':'Demande enregistrée',`${msg}${demo?'<p class="notice">Simulation sur cet appareil. Aucune réservation réelle.</p>':''}<p class="err" role="alert"></p><button class="btn" data-cmd="done">Terminer</button>`)
  })
@@ -263,9 +265,7 @@ async function render(){
    case 'contact':root.innerHTML=contactPage();break
    case 'devenir':{
     root.innerHTML=trainerPage()
-    const f=$('#training'),sel=()=>new FormData(f).getAll('mod')
-    f.onchange=()=>{const count=sel().length;f.querySelector('button').disabled=!count;$('#fee').textContent=count?count+' module'+(count>1?'s':'')+' · '+money(PRICES.training[count]):'Choisissez au moins un module'}
-    f.onsubmit=e=>{e.preventDefault();if(sel().length)enquiry('training',sel())}
+    setupTraining($('#training'),state.sessions,(mods,session)=>enquiry('training',mods,session))
     if(id==='formules')$('#formules').scrollIntoView()
     break
    }

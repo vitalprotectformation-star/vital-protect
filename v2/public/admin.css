@@ -147,7 +147,7 @@ body:has(.ad-shell) .demo,.ad-bar,.ad-shell{width:min(94%,1460px);margin-inline:
 @media(max-width:785px){
  .ad-side nav{display:grid;grid-template-columns:repeat(6,1fr)}
  .ad-side a{grid-column:span 2;font-size:12px}
- .ad-side a:nth-child(-n+2){grid-column:span 3}
+ .ad-side a:nth-child(-n+3){grid-column:span 2}
  .ad-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
  .ad-panels{grid-template-columns:minmax(0,1fr);gap:18px}
  .ad-line .ad-col{display:none}
@@ -168,7 +168,7 @@ body:has(.ad-shell) .demo,.ad-bar,.ad-shell{width:min(94%,1460px);margin-inline:
  .ad-brand{display:none}
  .ad-side{margin-bottom:20px}
  .ad-side a{font-size:12px;gap:5px;padding:8px 2px;min-height:38px}
- .ad-side a:nth-child(n+3) svg{display:none}
+ .ad-side a svg{display:none}
  .ad-kpis{gap:10px}
  .ad-kpis a{padding:12px}
  .ad-kpis a>span{gap:7px;font-size:12px}
@@ -212,3 +212,10 @@ body:has(.ad-shell) .demo,.ad-bar,.ad-shell{width:min(94%,1460px);margin-inline:
 .ad-invitation input{min-width:0;width:100%;text-overflow:ellipsis}
 .ad-invitation small:empty{display:none}
 .ad-sheet p,.ad-invitation{overflow-wrap:anywhere}
+.ad-booking{gap:7px}
+.ad-booking a.ad-link{flex-wrap:wrap}
+.ad-invitation p{line-height:1.55}
+@media(max-width:440px){
+ .ad-side nav{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .ad-side nav a:nth-child(n){grid-column:span 1}
+}

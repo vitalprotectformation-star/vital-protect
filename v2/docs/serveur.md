@@ -29,6 +29,14 @@ Les fonctions privées de rattachement ont un chemin de recherche vide et un dro
 
 Un double rattachement n’ajoute aucune fiche. Après un conflit d’écriture, le serveur relit le document et rejoue les contrôles métier. Cela évite de vendre deux fois la dernière place. Une réponse incertaine après une coupure réseau n’entraîne aucune nouvelle écriture automatique.
 
+## Sessions de formation
+
+Après `activation.sql`, appliquer une fois `v2/server/sessions.sql`. La contrainte de format du seul document privé autorise une cinquième collection facultative `sessions`. Les documents à quatre collections continuent à fonctionner. Cette étape ne modifie aucune ligne métier ni aucun droit d’accès. La première création de session initialise la collection.
+
+Les inscriptions sont stockées dans la session par référence au dossier. L’API contrôle à chaque écriture le rôle, la compatibilité des modules, le tarif, la disponibilité, les chevauchements pour une même personne et les limites de capacité. Elle recalcule les places après chaque conflit de révision. Une session avec des inscrits conserve ses horaires, ses tarifs, ses modules et son lieu. Un désistement libère la place et reste traçable.
+
+Les vues visiteur ne contiennent que les dates publiées de formation initiale à venir et leurs disponibilités. Les formateurs ont aussi accès aux dates de recyclage et au suivi de leurs propres inscriptions. Seule l’administration reçoit la liste complète. Les dates suivent le fuseau Europe/Paris. Le recyclage associé à une session exige une présence confirmée et une session terminée avant validation. Les dossiers sans choix de date ni historique de réservation conservent le traitement manuel du pilote.
+
 ## Inscription sur invitation
 
 L’API génère 32 octets aléatoires et conserve dans le document uniquement leur empreinte SHA-256, l’échéance et, après une tentative d’inscription, sa date. Le lien affiché à l’administrateur contient le secret dans le fragment. L’application le retire de la barre d’adresse dès l’ouverture. Seul un envoi de formulaire explicite soumet le secret au serveur. L’adresse de connexion doit correspondre à la candidature. Les coordonnées professionnelles, modifiables, ne servent jamais à identifier le compte. Ni la candidature initiale ni les notes internes ne figurent dans les réponses des formateurs.

@@ -16,6 +16,15 @@ Le lien d’inscription est valable sept jours et ne s’affiche qu’à sa cré
 
 Le pilote ne distribue pas les invitations et ne programme aucune relance. À la demande du candidat, l’inscription peut déclencher le courriel de confirmation de Supabase Auth. Le mot de passe d’un compte existant reste inchangé. Aucune transaction de paiement n’est déclenchée. L’agenda et l’annuaire sont initialement vides. Les fiches historiques restent dans le site précédent.
 
+## Planning de formation
+
+Dans **Administration → Sessions**, créer une formation initiale ou une journée de recyclage. Choisir les modules, les horaires de début et de fin, l’adresse, la capacité et les tarifs. Les prix proposés sont de 490, 590 ou 690 € pour un, deux ou trois modules et de 249 € pour le recyclage. Une date peut rester en brouillon. Une session publiée apparaît dans le pilote aux personnes concernées. Les stages organisés par les indépendants gardent leur propre agenda.
+
+1. Le candidat indique éventuellement une date sur **Devenir formateur**. Un formateur choisit sa date de recyclage dans **Mes habilitations**. La demande ne réserve aucune place.
+2. Examiner la demande. Pour une formation initiale, retenir la candidature. Dans la session, cliquer sur **Inscrire** puis confirmer, ou ouvrir le dossier et choisir **Inscrire à une session**. L’inscription est visible dans l’espace du formateur dès que son compte est rattaché.
+3. En cas de changement, prévenir les personnes concernées directement. Pour déplacer une inscription, enregistrer le désistement puis confirmer une autre date. Fermer les inscriptions laisse les places déjà attribuées intactes. L’annulation conserve la liste et permet de proposer un autre créneau.
+4. À partir du début de la session, ouvrir la liste pour l’émargement. Exporter le CSV si nécessaire. Après la fin du recyclage, vérifier la présence puis valider le dossier pour deux ans. Les habilitations initiales restent à valider module par module. Aucun paiement, message ou droit d’enseignement automatique ne découle d’une inscription.
+
 ## Démonstration locale
 
 Avec Node 22 ou 24, exécuter les commandes suivantes sans variables de déploiement.

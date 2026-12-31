@@ -48,10 +48,57 @@ const stageFields=['id','trainerId','module','city','zip','address','date','time
 const trainerFields=['id','name','city','zip','email','phone','bio','photo','visible','lat','lng','qualifications']
 const contactFields=['id','name','email','phone','createdAt','status']
 const withoutInvite=({inviteHash,inviteAttemptAt,...fields})=>fields
+
+// Les sessions sont organisées par Vital Protect. Leurs inscrits proviennent
+// des dossiers du réseau, indépendamment des stages ouverts au grand public.
+const sessionFields=['id','type','modules','date','time','endDate','endTime','city','zip','address','capacity','prices','notes','status']
+const paris=new Intl.DateTimeFormat('sv-SE',{
+ timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+})
+const start=s=>s.date+' '+s.time
+const end=s=>s.endDate+' '+s.endTime
+export const sessionStarted=s=>start(s)<=paris.format(new Date())
+export const sessionEnded=s=>end(s)<=paris.format(new Date())
+const confirmed=b=>b.status==='confirmed'
+export function sessionRemaining(s){
+ if(s.status==='cancelled')return 0
+ // Après filtrage des inscrits, le navigateur ne dispose que du total calculé.
+ return Math.max(0,Array.isArray(s.bookings)?s.capacity-s.bookings.filter(confirmed).length:s.remaining??s.capacity)
+}
+export const sessionCompatible=(s,type,modules=[])=>!!s&&s.type===type&&Array.isArray(modules)&&
+ modules.every(m=>hasModule(m)&&s.modules.includes(m))
+export const sessionPrice=(s,modules)=>s.prices[s.type==='renewal'?1:modules.length]
+
+function sessionView(db,self){
+ const mine=new Map()
+ const preferred=new Set()
+ if(self)for(const r of db.requests){
+  if(r.trainerId!==self.id)continue
+  if(r.type==='renewal'&&r.status==='pending'&&r.sessionId)preferred.add(r.sessionId)
+  if(r.type==='renewal'||r.type==='training'&&r.accountStatus==='linked')mine.set(r.id,r)
+ }
+ const sessions=[]
+ for(const s of db.sessions){
+  if(s.status==='draft')continue
+  const b=self&&s.bookings.findLast(b=>mine.has(b.requestId))
+  const published=s.status==='published'&&!sessionStarted(s)&&(self||s.type==='training')
+  if(!published&&!b&&!(s.type==='renewal'&&preferred.has(s.id)))continue
+  const row={...pick(s,sessionFields),remaining:sessionRemaining(s)}
+  if(b){
+   const r=mine.get(b.requestId)
+   row.myBooking={...pick(b,['id','status','price','attendance']),modules:r.modules}
+   if(r.type==='renewal')row.myBooking.requestId=r.id
+  }
+  sessions.push(row)
+ }
+ return sessions
+}
+
 export function snapshot(db,actor){
  if(actor.role==='admin')return {
   trainers:db.trainers.map(withoutInvite),stages:db.stages.map(s=>({...withoutInvite(s),remaining:remaining(db,s)})),
-  registrations:db.registrations.map(withoutInvite),requests:db.requests.map(withoutInvite)
+  registrations:db.registrations.map(withoutInvite),requests:db.requests.map(withoutInvite),
+  ...(db.sessions?{sessions:db.sessions.map(s=>({...s,remaining:sessionRemaining(s)}))}:{})
  }
  const self=actor.role==='trainer'&&db.trainers.find(t=>t.id===actor.trainerId&&!t.pendingActivation)
  const owns=id=>!!self&&self.id===id
@@ -68,9 +115,9 @@ export function snapshot(db,actor){
  })
  const registrations=db.registrations.filter(r=>owned.has(r.stageId)).map(r=>pick(r,[...contactFields,'stageId']))
  const requests=db.requests.filter(r=>r.type==='renewal'&&owns(r.trainerId)).map(r=>pick(r,[
-  ...contactFields,'type','trainerId','city','modules','message','renewedAt','until'
+  ...contactFields,'type','trainerId','city','modules','message','renewedAt','until','sessionId','requestedPrice'
  ]))
- return {trainers,stages,registrations,requests}
+ return {trainers,stages,registrations,requests,...(db.sessions?{sessions:sessionView(db,self)}:{})}
 }
 
 function log(item,at,label){
@@ -78,6 +125,133 @@ function log(item,at,label){
 }
 function checkExpected(expected,current){
  if(expected!==undefined)must(expected===current,'Le dossier a changé. Actualisez la page avant de confirmer.')
+}
+
+function validParisTime(date,time){
+ if(!isDate(date)||typeof time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))return false
+ const utc=Date.parse(date+'T'+time+'Z')
+ // Refuser une heure locale supprimée ou ambiguë le jour du changement d'heure.
+ return [1,2].filter(h=>paris.format(utc-h*3600000)===date+' '+time).length===1
+}
+const updated=(item,at)=>item?.updatedAt&&item.updatedAt>=at?new Date(Date.parse(item.updatedAt)+1).toISOString():at
+const sameList=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i])
+function saveSession(db,a,at){
+ const input=a.session
+ must(input&&typeof input==='object','Session manquante.')
+ const old=input.id&&(db.sessions||[]).find(s=>s.id===input.id)
+ must(!input.id||old,'Session introuvable.')
+ if(old){
+  checkExpected(a.expectedUpdatedAt,old.updatedAt)
+  must(old.status!=='cancelled','La session a déjà été annulée.')
+  must(old.status==='draft'||!sessionStarted(old),'La session a commencé. Seul l’émargement reste disponible.')
+ }
+ const updatedAt=updated(old,at)
+ if(input.status==='cancelled'){
+  must(old,'Session introuvable.')
+  Object.assign(old,{status:'cancelled',updatedAt})
+  for(const b of old.bookings.filter(confirmed)){
+   const r=db.requests.find(q=>q.id===b.requestId)
+   if(r)noteSession(r,at,old,'Session annulée')
+  }
+  return {id:old.id}
+ }
+ const s={...old,...input}
+ must(['draft','published','closed'].includes(s.status)&&['training','renewal'].includes(s.type),'Type ou statut de session invalide.')
+ const renewal=s.type==='renewal'
+ must(validParisTime(s.date,s.time)&&validParisTime(s.endDate,s.endTime)&&start(s)<end(s),
+  'Vérifiez les dates et les horaires de début et de fin, en heure de Paris.')
+ must(!sessionStarted(s),'La session doit commencer à une date et une heure à venir.')
+ must(!renewal||s.date===s.endDate,'Le recyclage se déroule sur une seule journée.')
+ const all=MODULES.map(m=>m.id)
+ if(!renewal)must(Array.isArray(s.modules)&&s.modules.length&&s.modules.every(hasModule)&&new Set(s.modules).size===s.modules.length,
+  'Choisissez au moins un module valide pour cette formation.')
+ const modules=renewal?all:all.filter(m=>s.modules.includes(m))
+ must(Number.isInteger(s.capacity)&&s.capacity>0&&s.capacity<=1000,'Capacité de 1 à 1 000 places.')
+ must(Array.isArray(s.prices)&&s.prices.length===(renewal?2:all.length+1)&&s.prices[0]===0&&
+  s.prices.every(p=>Number.isFinite(p)&&p>=0&&p<=100000&&Math.abs(p*100-Math.round(p*100))<1e-6),
+  'Vérifiez les tarifs en euros, avec deux décimales au maximum.')
+ const item={
+  id:old?.id||uid(),type:s.type,modules,date:s.date,time:s.time,endDate:s.endDate,endTime:s.endTime,
+  ...place(s),address:clean(s.address,200,1,'Adresse'),capacity:s.capacity,prices:s.prices.map(p=>Math.round(p*100)/100),
+  notes:clean(s.notes,1200,0,'Précisions'),status:s.status,bookings:old?.bookings||[],updatedAt
+ }
+ const count=item.bookings.filter(confirmed).length
+ must(count<=s.capacity,'La capacité est inférieure au nombre d’inscrits.')
+ if(count){
+  must(s.status!=='draft'&&['type','date','time','endDate','endTime','city','zip','address'].every(k=>old[k]===item[k])&&
+   sameList(old.modules,item.modules)&&sameList(old.prices,item.prices),
+   'Avec des inscrits, conservez le type, les modules, les tarifs, les dates et le lieu. Vous pouvez fermer les inscriptions.')
+ }
+ if(old)Object.assign(old,item)
+ else (db.sessions??=[]).push(item)
+ return {id:item.id}
+}
+
+function sessionChoice(db,id,type,modules,expectedPrice){
+ const s=(db.sessions||[]).find(item=>item.id===id)
+ must(s&&s.status==='published'&&!sessionStarted(s),'Cette session n’est plus ouverte. Actualisez la page.')
+ must(sessionCompatible(s,type,modules),'Cette date ne couvre pas les modules demandés.')
+ must(sessionRemaining(s)>0,'La session est complète. Choisissez une autre date.')
+ const price=sessionPrice(s,modules)
+ must(expectedPrice===undefined||expectedPrice===price,'Le tarif a changé. Actualisez la page avant de confirmer.')
+ return {s,price}
+}
+function noteSession(r,at,s,label){
+ r.updatedAt=updated(r,at)
+ log(r,r.updatedAt,label+' · '+s.city+' · '+s.date.split('-').reverse().join('/')+' à '+s.time)
+}
+function enrollment(db,r){
+ for(const s of db.sessions||[]){
+  if(s.status==='cancelled')continue
+  const b=s.bookings.find(item=>item.requestId===r.id&&confirmed(item))
+  if(b)return {s,b}
+ }
+}
+function bookSession(db,a,at){
+ const r=db.requests.find(q=>q.id===a.requestId)
+ const owner=r&&db.trainers.find(t=>t.id===r.trainerId)
+ must(owner&&(
+  r.type==='training'&&r.decision==='accepted'&&['waiting','linked'].includes(r.accountStatus)||
+  r.type==='renewal'&&r.status==='pending'&&!r.renewedAt&&!owner.pendingActivation
+ ),'Sélectionnez une candidature retenue ou une demande de recyclage en attente.')
+ must(r.modules.length&&(r.type!=='renewal'||r.modules.every(m=>owner.qualifications[m])),
+  'Les habilitations ont changé. Vérifiez le dossier.')
+ const {s,price}=sessionChoice(db,a.sessionId,r.type,r.modules,a.expectedPrice)
+ must(!enrollment(db,r),'Ce dossier bénéficie déjà d’une inscription. Enregistrez son désistement avant de changer de date.')
+ const samePerson=new Set(db.requests.filter(q=>q.trainerId===r.trainerId||q.email?.toLowerCase()===r.email.toLowerCase()).map(q=>q.id))
+ must(!db.sessions.some(other=>other.status!=='cancelled'&&start(other)<end(s)&&start(s)<end(other)&&
+  other.bookings.some(b=>confirmed(b)&&samePerson.has(b.requestId))),
+  'Cette personne est déjà inscrite sur ce créneau.')
+ const id=uid()
+ s.bookings.push({id,requestId:r.id,status:'confirmed',price,createdAt:at,attendance:''})
+ s.updatedAt=updated(s,at)
+ noteSession(r,at,s,'Inscription confirmée')
+ return {id}
+}
+function changeBooking(db,a,at,admin,t){
+ const s=(db.sessions||[]).find(q=>q.id===a.sessionId)
+ const b=s?.bookings.find(q=>q.id===a.bookingId)
+ const r=b&&db.requests.find(q=>q.id===b.requestId)
+ must(r&&(admin||t&&a.type==='cancelBooking'&&r.trainerId===t.id),'Inscription non accessible.')
+ must(s.status!=='cancelled'&&confirmed(b),'Cette inscription est annulée.')
+ if(a.type==='cancelBooking'){
+  must(!sessionStarted(s)||admin&&sessionEnded(s)&&b.attendance==='absent','La session a déjà commencé.')
+  b.status='cancelled'
+  if(r.type==='renewal'){
+   delete r.sessionId
+   delete r.requestedPrice
+  }
+  noteSession(r,at,s,admin?'Inscription retirée par l’administration':'Désistement du formateur')
+ }else{
+  must(sessionStarted(s),'L’émargement sera disponible au début de la session.')
+  must(!r.renewedAt,'Le recyclage est déjà validé.')
+  must(['','present','absent'].includes(a.attendance),'Émargement invalide.')
+  checkExpected(a.expected,b.attendance)
+  b.attendance=a.attendance
+  noteSession(r,at,s,b.attendance==='present'?'Présence confirmée':b.attendance==='absent'?'Absence constatée':'Émargement effacé')
+ }
+ s.updatedAt=updated(s,at)
+ return {id:b.id}
 }
 const decisions={
  pending:'Demande en attente',reviewing:'Examen en cours',accepted:'Candidature retenue',
@@ -136,6 +310,9 @@ function review(db,r,a,at){
  must(decision!=='accepted'||r.type==='training','Seule une candidature peut être retenue.')
  must(!r.renewedAt||decision==='processed','Un recyclage validé ne peut pas être rouvert.')
  const pending=decision==='pending'||decision==='reviewing'
+ if(!r.renewedAt&&((r.type==='training'&&decision!=='accepted')||(r.type==='renewal'&&!pending))){
+  must(!enrollment(db,r),'Retirez l’inscription à la session avant de modifier cette décision.')
+ }
  if(pending&&r.type==='renewal'){
   must(!db.requests.some(q=>q.id!==r.id&&q.type==='renewal'&&q.trainerId===r.trainerId&&q.status==='pending'),
    'Une demande de recyclage est déjà ouverte pour ce formateur.')
@@ -157,6 +334,15 @@ export function act(db,a,actor){
  const t=actor.role==='trainer'&&db.trainers.find(t=>t.id===actor.trainerId&&!t.pendingActivation)
  const createdAt=new Date().toISOString()
  switch(a.type){
+ case 'session':
+  must(admin,'Accès administrateur requis.')
+  return saveSession(db,a,createdAt)
+ case 'bookSession':
+  must(admin,'Accès administrateur requis.')
+  return bookSession(db,a,createdAt)
+ case 'cancelBooking':
+ case 'attendance':
+  return changeBooking(db,a,createdAt,admin,t)
  case 'editTrainer':{
   const target=db.trainers.find(q=>q.id===a.trainerId)
   must(admin&&target&&!target.pendingActivation&&a.profile,'Profil non modifiable.')
@@ -249,7 +435,12 @@ export function act(db,a,actor){
    must(modules.length<=1,'Choisissez un seul module.')
   }
   const who=type==='renewal'?t:q,id=uid()
-  db.requests.push({id,type,...contact(who),city:clean(who.city,100),message:clean(q.message,1500),modules,...(type==='renewal'?{trainerId:t.id}:{}),createdAt,status:'pending',decision:'pending'})
+  const choice={}
+  if(q.sessionId!==undefined&&q.sessionId!==''){
+   const {s,price}=sessionChoice(db,q.sessionId,type,modules,q.expectedPrice)
+   Object.assign(choice,{sessionId:s.id,requestedPrice:price})
+  }
+  db.requests.push({id,type,...contact(who),city:clean(who.city,100),message:clean(q.message,1500),modules,...choice,...(type==='renewal'?{trainerId:t.id}:{}),createdAt,status:'pending',decision:'pending'})
   return {id}
  }
  case 'review':
@@ -264,6 +455,11 @@ export function act(db,a,actor){
   must(admin&&target&&!target.pendingActivation,'Demande non accessible ou déjà traitée.')
   checkExpected(a.expected,r.decision??r.status)
   checkExpected(a.expectedUpdatedAt,r.updatedAt??'')
+  if(r.sessionId||(db.sessions||[]).some(s=>s.bookings.some(b=>b.requestId===r.id))){
+   const record=enrollment(db,r)
+   must(record&&sessionEnded(record.s)&&record.b.attendance==='present',
+    'Validez le recyclage après la fin de la session et la confirmation de la présence du formateur.')
+  }
   must(r.modules.length&&r.modules.every(m=>hasModule(m)&&target.qualifications[m]),'Les habilitations ont changé. Vérifiez le dossier.')
   const until=addYears(today(),PRICES.years)
   for(const m of r.modules)target.qualifications[m]=until

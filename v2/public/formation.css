@@ -108,3 +108,26 @@
  .ft-desc strong{font-size:16px}
  .ft-total{padding-inline:12px}
 }
+
+/* Dates de formation de formateurs */
+.ft-calendar{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:0;border:0;margin:20px 0 0;min-width:0}
+.ft-calendar legend{font-size:clamp(21px,2vw,27px);font-weight:700;letter-spacing:-.03em;padding:0;line-height:1.2}
+.ft-calendar p,.ft-soon{font-size:14px;line-height:1.5;margin:8px 0}
+.ft-date{background:#fff;cursor:pointer;border:1px solid var(--ft-line);border-radius:13px;display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:14px;padding:19px;align-items:start}
+.ft-date>span{display:grid;gap:4px;color:var(--ft-muted);font-size:13px;overflow-wrap:anywhere;line-height:1.5}
+.ft-date b{font-size:17px;color:var(--ft-ink)}
+.ft-date b span{font-size:14px;font-weight:500;color:var(--ft-muted)}
+.ft-date input{width:19px;height:19px;accent-color:var(--ft-blue);margin:3px 0 0}
+.ft-date strong{font-size:14px;color:var(--ft-ink)}
+.ft-date:has(:checked){background:#edf5ff;border-color:#1b68c9;box-shadow:0 0 0 1px var(--ft-blue)}
+.ft-date:has(:disabled){background:#f1f3f6;cursor:default}
+.ft-date:has(:focus-visible){outline:3px solid #289cfa;outline-offset:3px}
+.ft-date .ft-places{text-align:right;font-size:12px;font-weight:600;color:var(--ft-blue)}
+.ft-detail{white-space:pre-line;margin-top:3px}
+.ft-flexible b{font-size:15px}
+.ft-price [hidden],#ft-chosen:empty{display:none}
+#ft-chosen{font-size:14px;line-height:1.5;color:#98e3ff;overflow-wrap:anywhere}
+@media(max-width:540px){
+ .ft-date{grid-template-columns:20px minmax(0,1fr);padding:16px;gap:10px}
+ .ft-date .ft-places{grid-column:2;display:flex;align-items:center;justify-content:space-between}
+}

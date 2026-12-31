@@ -1,8 +1,9 @@
-import {MODULES,PRICES,today,visibleStage} from './model.mjs'
+import {sessionAdmin} from './session-admin.mjs'
+import {MODULES,PRICES,today,visibleStage,sessionCompatible,sessionPrice,sessionStarted,sessionRemaining,sessionEnded} from './model.mjs'
 import {esc as h,icon,money,modal,closeModal,toast,dateFr} from './ui.mjs'
 import {registry,types,decisions,decision,coverage,publication,profileState,short,shortDay,localTime,matches,norm,exportList} from './admin-data.mjs'
 
-const pages={'':['Vue d’ensemble','grid'],demandes:['Demandes','mail'],formateurs:['Formateurs','users'],habilitations:['Habilitations','shield'],stages:['Stages','calendar']}
+const pages={'':['Vue d’ensemble','grid'],demandes:['Demandes','mail'],formateurs:['Formateurs','users'],habilitations:['Habilitations','shield'],stages:['Stages','calendar'],sessions:['Sessions','clock']}
 const path=key=>'#/admin'+(key?'/'+key:'')
 const attr=id=>h(id??'')
 const svg=n=>n==='grid'?'<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>':icon(n)
@@ -43,7 +44,47 @@ const lines={
   ${stateTag(publication[e.status],e.status)}${icon('chevron')}</button>`
 }
 
-function overview(reg,demo){
+const sessionLabel=s=>s.type==='training'?'Formation initiale':'Recyclage'
+const sessionPage=s=>path('sessions/'+encodeURIComponent(s.id))
+const sessionName=s=>shortDay(s.date)+' à '+s.time+' · '+s.city
+const sessionOrder=(a,b)=>(a.date+a.time).localeCompare(b.date+b.time)
+function nextSessions(sessions){
+ const events=sessions.filter(s=>['published','closed'].includes(s.status)&&!sessionEnded(s)).sort(sessionOrder)
+ const lines=events.slice(0,3).map(s=>`<a class="ad-preview" href="${sessionPage(s)}">
+  <span><b>${sessionLabel(s)} · ${h(s.city)}</b><small>${shortDay(s.date)} · ${h(s.time)}</small></span>
+  ${badge((s.capacity-sessionRemaining(s))+' / '+s.capacity,sessionRemaining(s)?'blue':'green')}${icon('chevron')}</a>`).join('')
+ return panel('Sessions Vital Protect',lines||empty('Aucune session à venir','Planifiez une formation initiale ou une journée de recyclage.','calendar'),go('sessions','Planning'))
+}
+function sessionRecord(q,sessions){
+ const chosen=sessions.find(s=>s.id===q.sessionId&&!s.bookings.some(b=>b.requestId===q.id&&b.status==='cancelled'))
+ const history=sessions.filter(s=>s.bookings.some(b=>b.requestId===q.id))
+ const active=history.find(s=>s.status!=='cancelled'&&s.bookings.some(b=>b.requestId===q.id&&b.status==='confirmed'))
+ const booking=active?.bookings.find(b=>b.requestId===q.id&&b.status==='confirmed')
+ const eligible=q.type==='training'?q.decision==='accepted':q.type==='renewal'&&q.status==='pending'
+ const mayRenew=q.type==='renewal'&&q.status==='pending'&&
+  (!q.sessionId&&!history.length||active&&sessionEnded(active)&&booking.attendance==='present')
+ const available=eligible&&!active?sessions.filter(s=>s.status==='published'&&!sessionStarted(s)&&sessionRemaining(s)&&
+  sessionCompatible(s,q.type,q.modules)).sort(sessionOrder):[]
+ return {chosen,active,booking,eligible,available,mayRenew}
+}
+function bookingInfo(q,record){
+ if(!['training','renewal'].includes(q.type))return ''
+ const {active,booking,eligible,chosen,available,mayRenew}=record
+ const s=active||chosen
+ if(!s&&!eligible)return ''
+ const assigned=active?booking.attendance==='present'?'Présence confirmée':booking.attendance==='absent'?'Absence constatée':'Inscription confirmée':'Date souhaitée'
+ const flagged=chosen&&!active&&(chosen.status!=='published'||sessionStarted(chosen)||!sessionRemaining(chosen)||!sessionCompatible(chosen,q.type,q.modules))
+ return `<div class="ad-invitation ad-booking">
+  <b>${s?assigned:'Aucune date attribuée'}</b>
+  ${s?`<a class="ad-link" href="${sessionPage(s)}" data-ad="go-session">${h(sessionName(s))} ${icon('arrow')}</a>`:''}
+  ${flagged?'<p>La date souhaitée n’est plus disponible pour ce dossier.</p>':''}
+  ${active&&q.type==='renewal'&&eligible&&!mayRenew?'<p>La validation sera disponible après la fin de la session et la confirmation de la présence.</p>':''}
+  ${available.length?action('assign',q.id,'Inscrire à une session',''):eligible&&!active?'<a class="ad-link" href="#/admin/sessions" data-ad="go-session">Ouvrir le planning</a>':''}
+  ${!active&&s&&!eligible&&q.status==='pending'?'<p>La place reste disponible tant que l’inscription n’est pas confirmée.</p>':''}
+ </div>`
+}
+
+function overview(reg,demo,sessions){
  const {members,agenda,pending,registrations,blocked,due,expired}=reg
  const stats=[
  ['demandes','Demandes à traiter',pending.length,'mail',pending.filter(q=>q.type==='training').length+' candidature(s)'],
@@ -62,6 +103,7 @@ function overview(reg,demo){
  return `<div class="ad-kpis">${kpis}</div>${onboarding}${warning}
  <div class="ad-panels">${panel('Dernières demandes',latest||empty('Aucune demande en attente','Les candidatures et les messages apparaîtront ici.','mail'),go('demandes'))}
  ${panel('Habilitations à suivre',dates||empty('Aucune échéance proche','Les modules arrivant à terme sous 60 jours apparaîtront ici.'),go('habilitations'))}</div>
+ ${nextSessions(sessions)}
  ${panel('Prochains stages',agenda.slice(0,4).map(lines.event).join('')||empty('Aucun stage publié à venir','Les dates publiées par les formateurs seront visibles ici.','calendar'),go('stages','Agenda'))}`
 }
 const columns={
@@ -145,9 +187,12 @@ function applicationInfo(q,demo){
  return note('En retenant cette candidature, vous ouvrez un accès privé sans habilitation. Si le compte existe déjà et que son adresse est confirmée, le rattachement est automatique.')
 }
 
-function welcome(invitation,id,demo,run){
+function welcome(invitation,id,demo,run,preferred){
+ const followUp=preferred?`<div class="ad-invitation"><b>Place à confirmer</b><span>${h(sessionName(preferred))}</span>
+   <a class="ad-link" href="${sessionPage(preferred)}" data-cmd="done">Ouvrir la session ${icon('arrow')}</a></div>`:''
+
  if(!invitation){
-  modal('Compte rattaché',`<div class="ad-sheet"><p>Le formateur peut se connecter avec son mot de passe habituel. Ses habilitations restent inchangées.</p>
+  modal('Compte rattaché',`<div class="ad-sheet"><p>Le formateur peut se connecter avec son mot de passe habituel. Ses habilitations restent inchangées.</p>${followUp}
    <div class="row"><a class="btn" href="#/admin/formateurs" data-cmd="done">Voir les formateurs</a></div></div>`)
   return
  }
@@ -155,7 +200,7 @@ function welcome(invitation,id,demo,run){
  if(demo){
   const dlg=modal('Fiche privée créée',`<div class="ad-sheet"><p>Le dossier de <b>${address}</b> est prêt. Sur le site, vous pourrez transmettre un lien d’activation personnel.</p>
    ${note('Démonstration locale. Aucun envoi, aucun mot de passe et aucune habilitation automatique.')}
-   <button id="ad-try" class="btn">Simuler la première connexion</button>${errorBox}</div>`)
+   ${followUp}<button id="ad-try" class="btn">Simuler la première connexion</button>${errorBox}</div>`)
   dlg.querySelector('#ad-try').onclick=async e=>{
    e.target.disabled=true
    try{await run({type:'demoActivate',id});closeModal();location.hash='/espace'}
@@ -172,6 +217,7 @@ function welcome(invitation,id,demo,run){
    <button type="button" class="btn" id="invite-copy">${icon('link')} Copier le lien</button>
    <small id="invite-status" role="status"></small>
   </div>
+  ${followUp}
   ${note('Cette version privée nécessite aussi un accès Vercel. Après fermeture, vous pourrez générer un nouveau lien depuis la fiche du formateur.')}
   <div class="row">${cmd('done','','Fermer')}</div></div>`)
  const input=dlg.querySelector('#invite-link'),status=dlg.querySelector('#invite-status')
@@ -191,27 +237,29 @@ function welcome(invitation,id,demo,run){
  dlg.addEventListener('close',clearInvite)
 }
 
-function requestSheet(q,demo){
- const fee=q.type==='training'?PRICES.training[q.modules.length]:q.type==='renewal'?PRICES.renewal:0
+function requestSheet(q,demo,sessions){
+ const record=sessionRecord(q,sessions)
+ const fee=record.booking?.price??q.requestedPrice??(q.type==='training'?PRICES.training[q.modules.length]:q.type==='renewal'?PRICES.renewal:0)
  const open=q.status==='pending',current=q.decision||q.status
- const options=q.accountStatus==='linked'?{accepted:'Candidature retenue'}:q.renewedAt?{processed:'Recyclage validé'}:{pending:'À traiter',reviewing:'En cours',...(q.type==='training'?{accepted:'Candidature retenue'}:{}),declined:'Refusée',processed:'Traitée'}
+ const options=record.active&&q.type==='renewal'&&open?{pending:'À traiter',reviewing:'En cours'}:q.accountStatus==='linked'||record.active&&q.type==='training'?{accepted:'Candidature retenue'}:q.renewedAt?{processed:'Recyclage validé'}:{pending:'À traiter',reviewing:'En cours',...(q.type==='training'?{accepted:'Candidature retenue'}:{}),declined:'Refusée',processed:'Traitée'}
  return `<div class="ad-sheethead">${who(q,q.city||'Ville non renseignée')}${stateTag(decisions[decision(q)],decision(q))}</div>
  ${contact(q)}<small>Reçue le ${localTime(q.createdAt)}</small>
- ${q.modules.length?`<p><b>${q.modules.map(short).join(' · ')}</b>${fee?' · '+money(fee):''}</p>`:''}
+ ${q.modules.length?`<p><b>${q.modules.map(short).join(' · ')}</b>${fee||['training','renewal'].includes(q.type)?' · '+money(fee):''}</p>`:''}
  ${q.message?`<p class="ad-msg">${h(q.message)}</p>`:''}
+ ${bookingInfo(q,record)}
  ${q.until?note('Recyclage validé jusqu’au '+dateFr(q.until)+'.'):''}
  ${q.type==='training'?applicationInfo(q,demo):''}
  ${q.type==='renewal'&&open?note('Seule la validation du recyclage renouvelle les modules. Classer le dossier conserve les échéances actuelles.'):''}
  <div class="row">
  ${q.type==='training'&&!q.accountStatus&&current!=='declined'?cmd('linkTrainer',q.id,demo?'Retenir la candidature · démonstration':'Retenir la candidature',''):''}
  ${q.trainerId&&q.accountStatus!=='waiting'?cmd('qualify',q.trainerId,'Habilitations'):''}
- ${q.type==='renewal'&&open?cmd('renew',q.id,'Valider le recyclage',''):''}</div>
+ ${record.mayRenew?cmd('renew',q.id,'Valider le recyclage',''):''}</div>
  <form class="ad-form" id="ad-review">
  ${selector('decision','Suivi du dossier',options,current)}
  <label class="field">Note interne<textarea rows="3" name="note" maxlength="1500" placeholder="Prochaine étape, date de rappel…">${h(q.adminNote)}</textarea></label>
  <small>Réservé à l’administration. Aucun message automatique.</small>
  ${errorBox}<div class="row"><button class="btn small" type="submit">Enregistrer le suivi</button>
- ${open?cmd('process',q.id,q.type==='training'?'Classer sans retenir':'Marquer comme traitée'):''}</div></form>${historyView(q)}`
+ ${open&&!record.active?cmd('process',q.id,q.type==='training'?'Classer sans retenir':'Marquer comme traitée'):''}</div></form>${historyView(q)}`
 }
 function memberSheet(t,reg,mod,demo){
  if(t.pendingActivation){
@@ -269,19 +317,20 @@ function holdForm(item,trainer,affected){
 }
 
 export function admin(root,{state,route,render,run,demo}){
- const reg=registry(state)
+ const reg=registry(state),sessions=state.sessions||[]
  const rawPage=route[1]==='members'?'formateurs':route[1]==='events'?'stages':route[1]
  const page=Object.hasOwn(pages,rawPage)?rawPage:''
  const nav=Object.entries(pages).map(([key,[label,ic]])=>`<a href="${path(key)}" ${page===key?'aria-current="page"':''}>${svg(ic)}<span>${label}</span>${key==='demandes'&&reg.pending.length?`<b>${reg.pending.length}</b>`:''}</a>`).join('')
- const descriptions={demandes:'Candidatures, recyclages, stages et messages reçus.',formateurs:'Profils, coordonnées et droits de publication du réseau.',habilitations:'Suivez la validité de chaque module et les demandes de recyclage.',stages:'Publications, capacités et listes des participants.','':dateFr(today())}
+ const descriptions={sessions:'Formations de formateurs et journées de recyclage.',demandes:'Candidatures, recyclages, stages et messages reçus.',formateurs:'Profils, coordonnées et droits de publication du réseau.',habilitations:'Suivez la validité de chaque module et les demandes de recyclage.',stages:'Publications, capacités et listes des participants.','':dateFr(today())}
  root.innerHTML=`<div class="ad-shell"><aside class="ad-side"><div class="ad-side-label">Pilotage du réseau</div>
  <nav aria-label="Administration Vital Protect">${nav}</nav><div class="ad-support">${icon('shield')}<div><strong>Accès administrateur</strong><small>Vital Protect</small></div></div></aside>
  <div class="ad-contents"><div class="ad-title"><div><h1>${pages[page][0]}</h1><p>${descriptions[page]}</p></div>
  <div class="row"><button type="button" class="btn small secondary" data-ad="refresh">Actualiser</button>
- ${['','formateurs'].includes(page)?linkButton(demo):''}</div></div>
+ ${['','formateurs'].includes(page)?linkButton(demo):page==='sessions'?'<button type="button" class="btn small" id="ad-new-session">'+icon('plus')+' Nouvelle session</button>':''}</div></div>
  <div id="ad-body"></div></div></div>`
  const body=root.querySelector('#ad-body')
- if(!page)body.innerHTML=overview(reg,demo)
+ if(!page)body.innerHTML=overview(reg,demo,sessions)
+ else if(page==='sessions')sessionAdmin(body,{state,route,render,run,openRequest})
  else list(body,page,route[2],reg)
  function dialog(title,html,save){
   const d=modal(title,'<div class="ad-sheet">'+html+'</div>')
@@ -343,7 +392,7 @@ export function admin(root,{state,route,render,run,demo}){
       }
       next.dispatchEvent(new Event('input'))
      }
-     if(approved&&root.querySelector('.ad-shell')&&!d.open)return welcome(response.invitation,request.id,demo,run)
+     if(approved&&root.querySelector('.ad-shell')&&!d.open)return welcome(response.invitation,request.id,demo,run,request.type==='review'&&sessions.find(s=>s.id===affected?.sessionId))
      toast(msg)
     }catch(error){
      const label=form.querySelector('.err')
@@ -362,6 +411,12 @@ export function admin(root,{state,route,render,run,demo}){
   }
   d.querySelector('.x').focus()
  }
+ function openRequest(id){
+  const q=reg.requests.find(r=>r.id===id)
+  if(q)dialog(types[q.type],requestSheet(q,demo,sessions),(v,finished)=>[
+   {type:'review',id,decision:finished?'processed':v.decision,note:v.note,expected:q.decision||q.status,expectedUpdatedAt:q.updatedAt||''},
+   finished?'Demande traitée.':'Suivi enregistré.'])
+ }
  function dispatch(event){
   const button=event.target.closest('[data-ad]')
   if(!button)return
@@ -377,10 +432,31 @@ export function admin(root,{state,route,render,run,demo}){
   if(ad==='demoActivate'&&demo&&q?.accountStatus==='waiting'){
    welcome({email:q.email},id,true,run)
   }
-  if(ad==='request'&&q){
-   dialog(types[q.type],requestSheet(q,demo),(v,finished)=>[
-    {type:'review',id,decision:finished?'processed':v.decision,note:v.note,expected:q.decision||q.status,expectedUpdatedAt:q.updatedAt||''},
-    finished?'Demande traitée.':'Suivi enregistré.'])
+  if(ad==='request'&&q)openRequest(id)
+  if(ad==='go-session'){closeModal();return}
+  if(ad==='assign'&&q){
+   const {chosen,available}=sessionRecord(q,sessions)
+   if(!available.length)return
+   const first=available.includes(chosen)?chosen:available[0]
+   const options=Object.fromEntries(available.map(s=>[s.id,sessionName(s)+' · '+money(sessionPrice(s,q.modules))+(chosen===s?' · Souhaitée':'')]))
+   dialog('Confirmer une inscription',`<form class="ad-form">
+    <p><b>${h(q.name)}</b> · ${q.modules.map(short).join(' · ')}</p>
+    ${selector('sessionId','Session',options,first.id)}
+    <div class="ad-invitation" id="ad-booking-preview"></div>
+    ${note('Cette action réserve une place. Prévenez la personne directement. Aucun paiement ni e-mail ne sera déclenché.')}
+    ${errorBox}<button class="btn">Confirmer l’inscription</button></form>`,v=>[
+     {type:'bookSession',sessionId:v.sessionId,requestId:q.id,expectedPrice:sessionPrice(available.find(s=>s.id===v.sessionId),q.modules)},'Inscription confirmée.'])
+   const preview=document.getElementById('ad-booking-preview')
+   const select=preview.closest('form').elements.sessionId
+   select.onchange=()=>{
+    const s=available.find(s=>s.id===select.value),price=sessionPrice(s,q.modules)
+    const gap=q.requestedPrice!==undefined&&price!==q.requestedPrice
+    preview.innerHTML=`<b>${h(s.address)} · ${h(s.zip)} ${h(s.city)}</b><p>Du ${shortDay(s.date)} à ${h(s.time)} au ${shortDay(s.endDate)} à ${h(s.endTime)}</p>
+     <p>${sessionRemaining(s)} ${sessionRemaining(s)===1?'place restante':'places restantes'} · ${money(price)}</p>
+     ${gap?`<b>Montant différent des ${money(q.requestedPrice)} indiqués lors de la demande.</b>`:''}`
+   }
+   select.onchange()
+   return
   }
   if(ad==='member'&&person)dialog(person.name,memberSheet(person,reg,module,demo))
   if(ad==='stage'&&row)dialog('Suivi du stage',stageSheet(row))

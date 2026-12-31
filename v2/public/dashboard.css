@@ -59,6 +59,23 @@
 .d-deadlines ul{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:8px}
 .d-deadlines li{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-size:14px}
 .d-deadlines li strong{min-width:92px}
+.d-courses{margin-bottom:22px}
+.d-courses h2,.d-course,.d-course-next,.d-course-body>p{display:flex;align-items:center}
+.d-courses h2{gap:9px;font-size:19px}
+.d-courses svg{color:var(--blue)}
+.d-course,.d-course-next{gap:18px;border-top:1px solid var(--line);margin-top:17px;padding-top:17px}
+.d-course-next{flex-wrap:wrap;justify-content:space-between}
+.d-course-next p{margin-top:5px}
+.d-course-body{flex:1}
+.d-course-body .row{gap:7px 12px}
+.d-course-body>p{gap:7px;margin-top:5px}
+.d-course-body svg{width:15px;height:15px;color:var(--muted)}
+.d-course-body summary,.d-course-history>summary{color:var(--blue);font-size:13px}
+.d-course-body details p{white-space:pre-line}
+.d-course-history{margin-top:15px}
+.d-courses .d-course-help{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:13px}
+.d-course-help a.btn.text{min-height:0;display:inline;font-size:inherit}
+.d-dialog #d-renew-detail{line-height:1.75}
 .d-cert h3{margin-top:12px}
 .d-cert p{margin:6px 0 13px}
 .d-area .d-hint,.d-dialog .d-hint,.d-summary,.d-empty{padding:14px 16px;border-radius:10px;background:#eaf3fb;color:#23486c;line-height:1.55;font-size:14px}
@@ -108,6 +125,12 @@
  .d-area .d-setup{padding:16px}
  .d-deadlines li{gap:4px 8px}
  .d-deadlines li strong{min-width:0}
+ .d-course,.d-course-next{gap:12px;align-items:flex-start;flex-wrap:wrap}
+ .d-course .d-stamp{display:none}
+ .d-course-body{flex-basis:100%}
+ .d-courses h2{font-size:17px}
+ .d-course-body>p{font-size:13px;align-items:flex-start}
+ .d-course-body svg{margin-top:3px}
  .d-setup h2,.d-deadlines h2{font-size:17px}
  .d-area .d-stage{align-items:flex-start;gap:12px}
  .d-stage .d-tools{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}

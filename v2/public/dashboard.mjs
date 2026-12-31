@@ -1,4 +1,5 @@
-import { MODULES, today, eligible, remaining, upcoming, PRICES, visibleStage } from './model.mjs';
+import { MODULES, today, eligible, remaining, upcoming, PRICES, visibleStage,
+  sessionRemaining, sessionCompatible, sessionPrice, sessionStarted, sessionEnded } from './model.mjs';
 import { esc, dateFr, money, icon, share, toast, modal, closeModal } from './ui.mjs';
 
 const pages = {accueil:'Vue d’ensemble', stages:'Mes stages', inscriptions:'Inscriptions', modules:'Mes habilitations', profil:'Mon profil'};
@@ -21,6 +22,16 @@ const office = 'espace/';
 const sessions = office+'stages';
 const qualifications = office+'modules';
 const profilePath = office+'profil';
+
+const courseName = s=>s.type==='renewal'?'Recyclage':'Formation de formateur';
+const courseTime = s=>s.date===s.endDate
+  ? `${dateFr(s.date)} de ${s.time} à ${s.endTime}`.replace(/^./,c=>c.toUpperCase())
+  : `Du ${dateFr(s.date)} à ${s.time} au ${dateFr(s.endDate)} à ${s.endTime}`;
+const coursePlace = s=>[s.address, s.zip+' '+s.city].join(' · ');
+const courseConfirmed = s=>s.status!=='cancelled'&&s.myBooking?.status==='confirmed';
+const canWithdraw = s=>courseConfirmed(s)&&!sessionStarted(s);
+const courseAvailable = s=>s.status==='published'&&!sessionStarted(s)&&sessionRemaining(s)>0;
+const seats = s=>sessionRemaining(s)===1?'1 place disponible':sessionRemaining(s)+' places disponibles';
 
 function profileIssues(t) {
   const issues=[];
@@ -63,6 +74,15 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   const deadlines = known.map(m=>({module:m,...deadline(t.qualifications[m.id],date)}))
     .filter(d=>d.days<=60).sort((a,b)=>a.days-b.days);
   const pending = state.requests.find(r=>r.type==='renewal' && r.trainerId===t.id && r.status==='pending');
+  const courses = (state.sessions||[]).slice().sort(byDate);
+  const moduleIds = known.map(m=>m.id);
+  const options = courses.filter(s=>courseAvailable(s)&&sessionCompatible(s,'renewal',moduleIds));
+  const related = courses.filter(s=>pending&&s.type==='renewal'&&s.myBooking?.requestId===pending.id);
+  const reserved = related.find(courseConfirmed);
+  // La date souhaitée peut être remplacée lors de la confirmation du dossier.
+  const wished = !related.length&&pending?.sessionId ? courses.find(s=>s.id===pending.sessionId&&s.type==='renewal') : null;
+  const selectedRenewal = reserved || (wished&&courseAvailable(wished)?wished:null);
+  const renewalPrice = selectedRenewal?.myBooking?.price ?? (selectedRenewal?sessionPrice(selectedRenewal,moduleIds):PRICES.renewal);
   const live = s => ['published','full'].includes(s.status);
   const future = owned.filter(s=>live(s)&&upcoming(s));
   const drafts = owned.filter(s=>s.status==='draft');
@@ -72,7 +92,57 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
   const creation = button('stage',icon('plus')+(suspended?'Créer un brouillon':'Créer un stage'),'','');
   const lookup = id=>owned.find(s=>s.id===id);
   const heading = (name,side='') => `<div class="d-head"><h2>${h(name)}</h2>${side}</div>`;
-  const renewal = pending ? status('Demande envoyée','green') : known.length ? button('renew','Demander un recyclage','','dark small') : link('devenir','Découvrir les formations');
+  const renewal = pending ? reserved
+    ? status(sessionEnded(reserved)?'Session terminée':sessionStarted(reserved)?'Session en cours':'Inscription confirmée','green')
+    : status('Demande envoyée','blue') : known.length ? button('renew','Demander un recyclage','','dark small') : link('devenir','Découvrir les formations');
+  const pendingText = 'Vos échéances restent inchangées jusqu’à validation du recyclage par Vital Protect.';
+  function courseItem(s) {
+    // Une nouvelle demande peut viser une date déjà abandonnée sur un ancien dossier.
+    const b=s===wished&&s.myBooking?.status==='cancelled'?null:s.myBooking;
+    const started=sessionStarted(s), ended=sessionEnded(s);
+    const withdrawn=b?.status==='cancelled', cancelled=s.status==='cancelled';
+    const label=cancelled?status('Session annulée','red'):withdrawn?status('Désistement enregistré'):
+      !b?courseAvailable(s)?status('Date demandée','amber'):status('Date indisponible','red'):
+        ended?status('Session terminée'):started?status('Session en cours','blue'):status('Inscription confirmée','green');
+    const attendance=b&&!cancelled&&started&&(b.attendance||!withdrawn)?(b.attendance==='present'?status('Présence confirmée','green'):
+      b.attendance==='absent'?status('Absence enregistrée','red'):status('Présence à confirmer','amber')):'';
+    const modules=(b?.modules||pending?.modules||[]).map(id=>currentModule(id)?.short).filter(Boolean);
+    const price=b?.price??sessionPrice(s,moduleIds);
+    const changed=!b&&pending?.requestedPrice!=null&&price!==pending.requestedPrice;
+    return `<article class="d-course" data-course="${h(s.id)}">
+      <div class="d-stamp"><b>${h(s.date.slice(-2))}</b>${stageDate(s.date)}<small>${h(s.date.slice(0,4))}</small></div>
+      <div class="d-course-body">
+        <div class="row"><h3>${courseName(s)} · ${h(s.city)}</h3>${label}${attendance}</div>
+        <p>${icon('clock')}${h(courseTime(s))}</p>
+        <p>${icon('mapPin')}${h(coursePlace(s))}</p>
+        <p><b>${money(price)}</b>${modules.length?' · '+h(modules.join(' · ')):''}</p>
+        ${changed?`<p>Lors de votre demande, la session coûtait ${money(pending.requestedPrice)}.</p>`:''}
+        ${!b&&courseAvailable(s)?'<p>Votre place sera réservée après confirmation de l’équipe.</p>':''}
+        ${s.notes&&!ended&&!cancelled&&!withdrawn?`<details><summary>Informations pratiques</summary><p>${h(s.notes)}</p></details>`:''}
+      </div>
+      ${canWithdraw(s)?button('cancelBooking','Me désister',s.id):''}</article>`;
+  }
+  function courseList(){
+    const mine=courses.filter(s=>s.myBooking||s===wished);
+    const archived=s=>sessionEnded(s)||s.status==='cancelled'||(s!==wished&&s.myBooking?.status==='cancelled');
+    const next=mine.filter(s=>!archived(s));
+    const past=mine.filter(archived).reverse();
+    const needDate=pending&&!reserved&&(related.length||pending.sessionId&&(!wished||!courseAvailable(wished)));
+    const noDate=pending&&!reserved&&!pending.sessionId&&!related.length;
+    const discovery=page==='accueil'&&known.length&&!pending&&!deadlines.length&&options.length;
+    if(!mine.length&&!discovery&&(!pending||!courses.length&&!pending.sessionId))return '';
+    const history=page==='accueil'&&past.length>1;
+    return `<section class="card d-courses" aria-labelledby="d-courses-title">
+      <h2 id="d-courses-title">${icon('calendar')} Mes formations Vital Protect</h2>
+      ${next.map(courseItem).join('')}
+      ${noDate?`<div class="d-course-next"><div><h3>Recyclage</h3><p>Votre demande est en cours de traitement. Aucune date n’a encore été fixée.</p></div>${status('Demande envoyée','blue')}</div>`:''}
+      ${needDate?`<div class="d-course-next"><p>Votre demande de recyclage reste ouverte. Contactez Vital Protect pour convenir d’une nouvelle date.</p>${contactTeam}</div>`:''}
+      ${discovery?`<div class="d-course-next"><div><h3>Prochain recyclage à ${h(options[0].city)}</h3>
+        <p>${h(courseTime(options[0]))} · ${money(sessionPrice(options[0],moduleIds))}</p></div>${renewal}</div>`:''}
+      ${history?`<details class="d-course-history"><summary>Sessions passées et annulées (${past.length})</summary>${past.map(courseItem).join('')}</details>`:past.map(courseItem).join('')}
+      ${next.some(canWithdraw)?'<p class="d-course-help">Pour changer de date, '+link('contact','contactez Vital Protect','text')+'.</p>':''}
+    </section>`;
+  }
   function notice(){
     const n=owned.filter(s=>s.onHold===true&&s.status!=='cancelled'&&(upcoming(s)||s.status==='draft')).length;
     if(!suspended&&(!n||!['accueil','stages'].includes(page)))return '';
@@ -99,7 +169,7 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       <div><h2 id="d-due-title">${icon('clock')} Échéances des habilitations</h2>
       <ul>${deadlines.map(d=>`<li><strong>${h(d.module.short)}</strong>
         ${status(d.label,d.tone)}</li>`).join('')}</ul></div>
-      <div>${pending?'<p>Votre demande est en cours de traitement. Les dates restent inchangées jusqu’à validation.</p>'
+      <div>${pending?`<p>${pendingText}</p>`
         :'<p>Un seul recyclage pour tous vos modules. Chaque habilitation doit couvrir la date du stage.</p>'}
         ${renewal}</div>
     </aside>`;
@@ -129,6 +199,7 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
     const stats=[[future.length,'Stages à venir',sessions],[future.reduce((n,s)=>n+count(s.id),0),'Inscriptions à venir',office+'inscriptions'],[active.length,'Habilitations valides',qualifications]];
     return `<div class="d-stats">${stats.map(([n,label,url])=>`<a href="#/${url}"><strong>${n}</strong><span>${label}</span>${icon('arrow')}</a>`).join('')}</div>
     ${reminders()}
+    ${courseList()}
     <div class="d-columns"><div class="card">${heading('Prochains stages',link(sessions,'Tout voir'))}
     ${future.slice(0,3).map(block).join('') || empty(suspended?'Aucun stage à venir. Vous pouvez préparer un brouillon.':'Aucun stage publié à venir. Créez une date pour la proposer au réseau.')}
     ${drafts.length?link(sessions+'/brouillons',`${drafts.length} brouillon${drafts.length>1?'s':''} à reprendre`):''}</div>
@@ -171,15 +242,16 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       <h3>Déroulé pédagogique</h3>
       ${['Comprendre','Voir','Pratiquer','Débriefer'].map((v,i)=>`<section><b>0${i+1} &nbsp; ${v}</b><p>${h(lessons[m.id][i])}</p></section>`).join('')}
       <p class="muted">Trame proposée pour préparer l’animation. Utilisez le référentiel validé du module pour le contenu détaillé.</p></article>`;
-    return `<div class="d-columns"><div class="card">${heading('Mes habilitations')}
+    return `${courseList()}<div class="d-columns"><div class="card">${heading('Mes habilitations')}
       ${MODULES.map(mod=>{const exp=t.qualifications?.[mod.id], ok=eligible(t,mod.id,date), due=exp&&deadline(exp,date);return `<article class="d-cert">
       ${due?status(due.label,due.tone):status('Non obtenue')}
       <h3>${h(mod.name)}</h3><p>${h(mod.audience)} · Stage de ${mod.duration} h</p>
       ${ok?link(qualifications+'/'+mod.id,'Fiche pédagogique '+icon('arrow')):!exp?link('devenir','Me former'):''}</article>`}).join('')}</div>
-      <aside class="card d-stack"><div class="eyebrow">Recyclage obligatoire</div><h2>${money(PRICES.renewal)} tous les 2 ans</h2>
+      <aside class="card d-stack"><div class="eyebrow">Recyclage obligatoire</div><h2>Tous les 2 ans</h2>
+      <p>${selectedRenewal?'Tarif de la session':'Tarif de référence'} · <b>${money(renewalPrice)}</b></p>
       <p>Un seul recyclage pour l’ensemble de vos modules habilités. Votre habilitation doit couvrir la date du stage publié.</p>
       <p>La validation par Vital Protect renouvelle vos droits pour deux ans. L’affiliation et la publication des stages sont gratuites.</p>
-      ${renewal}${pending?'<p>Votre demande est en attente de traitement. Vos dates de validité restent inchangées.</p>':''}</aside></div>`;
+      ${renewal}${pending?`<p>${pendingText}</p>`:''}</aside></div>`;
   }
   function profile(){
     return `<form class="card d-profile d-stack" id="d-profile">${heading('Mon profil',listed?link('formateur/'+t.id,'Voir ma fiche'): '')}
@@ -214,6 +286,12 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       confirmAction('Enregistrer un désistement',`Retirer ${h(reg.name)} des inscriptions confirmées ? Prévenez la personne directement. Cette action ne déclenche aucun remboursement.`,{type:'cancelRegistration',id},'Désistement enregistré');
     }
     if(task==='renew') renew();
+    if(task==='cancelBooking'){
+      const s=courses.find(s=>s.id===id);
+      if(!s||!canWithdraw(s)){toast('Cette inscription ne peut plus être annulée. Actualisez la page.');return;}
+      confirmAction('Confirmer mon désistement',`Vous allez libérer votre place à ${h(s.city)} pour la session du ${dateFr(s.date)}. Contactez Vital Protect pour changer de date. Aucun courriel ni remboursement automatique ne sera déclenché.`,
+        {type:'cancelBooking',sessionId:s.id,bookingId:s.myBooking.id},'Désistement enregistré');
+    }
   });
   async function save(form,action,msg,path){
     if(form.dataset.saving)return;
@@ -247,16 +325,33 @@ export function dashboard(root, {state,trainer:t,run,render,route}) {
       return;
     }
     const box=modal('Demander un recyclage',`<form class="d-dialog">
-      <p>Forfait de ${money(PRICES.renewal)} pour deux ans après validation. Aucun paiement à cette étape.</p>
+      <p>Un recyclage pour tous vos modules. Aucun paiement à cette étape.</p>
       <p><b>${known.map(m=>h(m.short)).join(' · ')}</b></p>
+      ${options.length?`<label class="field">Date souhaitée (facultatif)<select name="sessionId" aria-describedby="d-renew-detail">
+        <option value="">Sans préférence</option>
+        ${options.map(s=>`<option value="${h(s.id)}">${h(fileDate(s.date))} · ${h(s.city)} · ${money(sessionPrice(s,moduleIds))}</option>`).join('')}
+      </select></label>`:''}
+      <p id="d-renew-detail" class="d-hint" aria-live="polite"></p>
+      <p>Votre demande ne réserve aucune place. L’équipe de Vital Protect confirme les inscriptions après étude du dossier.</p>
       <p>Contact pour organiser la session &nbsp; ${h(t.email)}</p>
       <label class="field">Vos disponibilités et précisions<textarea name="message" rows="3" maxlength="500"></textarea></label>
       ${errorBox}<button type="submit" class="btn">Envoyer la demande</button></form>`);
     const form=box.querySelector('.d-dialog');
+    const picker=form.elements.sessionId;
+    function showDate(){
+      const s=options.find(s=>s.id===picker?.value);
+      form.querySelector('#d-renew-detail').innerHTML=s
+        ? `<b>${money(sessionPrice(s,moduleIds))} · ${seats(s)}</b><br>${h(courseTime(s))}<br>${h(coursePlace(s))}`
+        : `Tarif de référence de ${money(PRICES.renewal)}. Précisez vos disponibilités pour convenir d’une date avec l’équipe.`;
+    }
+    if(picker)picker.onchange=showDate;
+    showDate();
     form.onsubmit=e=>{
       e.preventDefault();
       const {name,email,phone,city}=t;
-      save(form,{type:'request',request:{name,email,phone,city,type:'renewal',trainerId:t.id,modules:known.map(m=>m.id),message:form.elements.message.value.trim()||'Demande de recyclage du réseau.'}},'Demande de recyclage enregistrée');
+      const choice=options.find(s=>s.id===picker?.value);
+      save(form,{type:'request',request:{name,email,phone,city,type:'renewal',trainerId:t.id,modules:moduleIds,
+        ...(choice?{sessionId:choice.id,expectedPrice:sessionPrice(choice,moduleIds)}:{}),message:form.elements.message.value.trim()||'Demande de recyclage du réseau.'}},'Demande de recyclage enregistrée');
     };
   }
   function editStage(s){
